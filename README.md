@@ -24,7 +24,7 @@ Agentic Single-view 3D Reconstruction
 
 <p align="center"><sup>†</sup> Corresponding authors</p>
 
-<p align="center">arXiv (coming soon) &nbsp; | &nbsp; <a href="https://adamcwan.github.io/mathes-page/">Project Page</a></p>
+<p align="center"><a href="https://arxiv.org/abs/2612.10899">arXiv</a> &nbsp; | &nbsp; <a href="https://adamcwan.github.io/mathes-page/">Project Page</a></p>
 
 ![Overview of Mathes: 3D subagents, evolving advisor, and reconstruction results.](assets/teaser.webp)
 
