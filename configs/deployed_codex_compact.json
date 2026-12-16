@@ -1,0 +1,501 @@
+{
+  "construction_policy": {
+    "asset_strategy": "prefer_3d_gen",
+    "prefer_composite_generation": true,
+    "allow_generated_shape_edits": true,
+    "revision_policy": "evidence_revision_v1",
+    "generated_edit_preference": "minimize_cost_prefer_effective_regeneration_or_procedural"
+  },
+  "perception_mode": "vlm_estimate",
+  "llm_timeout_seconds": 660,
+  "generation": {
+    "allow_native_text_fallback": false,
+    "hunyuan3d": {
+      "enabled": true,
+      "model": "hy-3d-3.1"
+    },
+    "image": {
+      "enabled": true,
+      "provider": "tokenhub_hy_image",
+      "model": "hy-image-v3.5-preview",
+      "endpoint": "https://tokenhub.tencentmaas.com/v1/wand/hunyuan-image/v35-generation",
+      "resolution": "1K",
+      "timeout_s": 600,
+      "view_strategy": "single_3q"
+    },
+    "mesh_provider": "hunyuan3d",
+    "triposr": {
+      "enabled": false,
+      "python": ".runtime/models/python",
+      "source_dir": ".runtime/models/source_dir",
+      "model_dir": ".runtime/models/model_dir",
+      "resolution": 256,
+      "timeout_seconds": 180
+    },
+    "trellis": {
+      "enabled": true,
+      "backend": "cpp",
+      "python": ".runtime/models/python",
+      "executable": ".runtime/models/executable",
+      "model_dir": ".runtime/models/model_dir",
+      "runtime_version": "v0.8.1",
+      "quantization": "Q8",
+      "resolution": 512,
+      "steps": 12,
+      "seed": 42,
+      "texture_size": 1024,
+      "threads": 8,
+      "timeout_seconds": 900,
+      "gpu_lock_path": ".runtime/gpu.lock"
+    },
+    "mesh_fallback": {
+      "enabled": true,
+      "provider": "trellis",
+      "trigger": "confirmed_failure",
+      "reuse_generated_image": true
+    }
+  },
+  "asset_generator": {
+    "model": "gpt-6.1-sol",
+    "base_url": "https://example.openai.azure.com/openai/v1/",
+    "reasoning_effort": "high",
+    "timeout_seconds": 150,
+    "max_retries": 0,
+    "max_completion_tokens": 12000,
+    "provider": "azure_openai",
+    "max_output_tokens": 8192
+  },
+  "asset_verifier": {
+    "model": "gpt-6.1-sol",
+    "base_url": "https://example.openai.azure.com/openai/v1/",
+    "reasoning_effort": "high",
+    "timeout_seconds": 150,
+    "max_retries": 0,
+    "review_mode": "quick_three_v1",
+    "max_completion_tokens": 6000,
+    "provider": "azure_openai",
+    "max_output_tokens": 8192
+  },
+  "clean_view_gate": {
+    "enabled": false,
+    "model": "gpt-6.1-sol",
+    "base_url": "https://example.openai.azure.com/openai/v1/",
+    "timeout_seconds": 150,
+    "max_retries": 0,
+    "reasoning_effort": "high",
+    "provider": "azure_openai",
+    "max_completion_tokens": 6000,
+    "max_output_tokens": 8192
+  },
+  "front_yaw_picker": {
+    "enabled": true
+  },
+  "asset_subagent": {
+    "job_max_rounds": 4,
+    "default_budget": {
+      "max_rounds": 4,
+      "max_llm_tokens": 600000,
+      "max_provider_calls": 2,
+      "max_verifier_calls": 6,
+      "max_renders": 16,
+      "deadline_seconds": 5400
+    },
+    "deterministic_fast_path": true,
+    "cache_clean_view_reviews": true,
+    "joint_quality_front": true,
+    "fused_review_rendering": true,
+    "fused_finalization": true,
+    "fused_normalization": true,
+    "fused_pose_inspection": false
+  },
+  "verification": {
+    "mode": "api_fixed",
+    "deadline_seconds": 420,
+    "resolution": 1024,
+    "api": {
+      "model": "gpt-6.1-sol",
+      "base_url": "https://example.openai.azure.com/openai/v1/",
+      "schema_transport": "prompt",
+      "max_output_tokens": 2048,
+      "managed_gateway": false,
+      "reasoning_effort": "low",
+      "timeout_seconds": 150,
+      "provider": "azure_openai",
+      "api_protocol": "responses",
+      "api_key_env": "MATHES_LLM_KEY"
+    },
+    "protocol": "parallel_visual_windows_v1",
+    "parallel_api": true,
+    "detail_grid": true,
+    "repair_experience": {
+      "mode": "off"
+    },
+    "repair_priority": {
+      "mode": "off",
+      "protocol": "expected_net_gain_v1",
+      "time_price_per_second": null,
+      "credit_price": null
+    },
+    "target_seconds": 155,
+    "slow_warning_seconds": 210,
+    "review_min_budget_seconds": 45,
+    "completion_protocol": "verification_completion_v2",
+    "registration_policy": "assume_established_v1",
+    "mesh_contact_policy": "strict_mesh_v1",
+    "contact_visual_review": true,
+    "contact_metrics": {
+      "samples": 128,
+      "budget_seconds": 8,
+      "warn_structural_contacts": true,
+      "support_budget_seconds": 4
+    },
+    "reference_prewarm": false,
+    "repair_recommendations": {
+      "minimum_score": 0.1,
+      "history_limit": 10,
+      "attempt_decay": {
+        "enabled": true,
+        "attempt_cost": 4,
+        "failure_extra_cost": 8
+      }
+    },
+    "visual_windows": {
+      "enabled": true,
+      "count": 2,
+      "width": 512,
+      "height": 384,
+      "long_side": 1280,
+      "local_strategy": "adaptive_split",
+      "findings_per_task": 4
+    },
+    "observer_apis": {
+      "visual_region_1": {
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "low",
+        "max_output_tokens": 1024
+      },
+      "visual_region_2": {
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "low",
+        "max_output_tokens": 1024
+      },
+      "visual_plausibility": {
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "low",
+        "max_output_tokens": 1024
+      },
+      "visual_overview": {
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "high",
+        "max_output_tokens": 4096,
+        "timeout_seconds": 48
+      },
+      "visual_global": {
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "low",
+        "max_output_tokens": 2048
+      },
+      "visual_global_priority": {
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium",
+        "max_output_tokens": 2048
+      },
+      "effect": {
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "low",
+        "max_output_tokens": 512
+      },
+      "taxonomy": {
+        "model": "gpt-5.6-sol",
+        "reasoning_effort": "low",
+        "max_output_tokens": 2048
+      },
+      "global_advice": {
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "low",
+        "max_output_tokens": 3072
+      }
+    },
+    "visual_target_seconds": 155,
+    "validation_plumbing": {
+      "enabled": true,
+      "protocol": "verification_evidence_v1"
+    },
+    "recommendation_closure": {
+      "enabled": false
+    },
+    "single_issue_eval": {
+      "enabled": false
+    },
+    "fair_review": {
+      "enabled": false
+    },
+    "repair_goals": {
+      "enabled": false
+    },
+    "compact": {
+      "enabled": true,
+      "protocol": "compact_verifier_v1",
+      "scene_policy": "rollback_only_explicit_regression",
+      "effect_owner": "independent_vlm",
+      "separate_advice_call": true,
+      "visual_candidates": 6,
+      "numeric_candidates": 4,
+      "strategy_mode": "sample_strategy_v1",
+      "strategy_temperature": 0.5,
+      "global_review_timeout_seconds": 300,
+      "collision_priority": "size_depth_surface_severity_after_mesh_confirmation",
+      "routed_evidence": true,
+      "report_generated_asset_appearance": true,
+      "repair_scope": "all_errors",
+      "binary_decisions": true,
+      "decision_policy": "repair_or_dismiss_v1",
+      "advisor_mode": "mathes_v1",
+      "advisor_scope": "all_errors",
+      "advisor_memory_batch": 64,
+      "io_profile": "compact_v1",
+      "taxonomy_mode": "independent_v1",
+      "standalone_memory_review": false
+    },
+    "geometry_tools": {
+      "protocol": "compact_geometry3d_v1",
+      "activation": "auto_cached_reference",
+      "timeout_seconds": 90,
+      "orientation_threshold_deg": 15,
+      "raster_width": 192,
+      "max_orientation_assets": 32,
+      "precompute_reference": true,
+      "reference_timeout_seconds": 600,
+      "signature_timeout_seconds": 10,
+      "cache_lock_timeout_seconds": 2,
+      "gpu_lock_path": ".runtime/gpu.lock",
+      "parallel_mesh": true
+    },
+    "pipeline": "parallel_v1",
+    "parallel": {
+      "top_k": 6,
+      "mesh": {
+        "workers": 4,
+        "world_cache": true
+      },
+      "target_seconds": 90,
+      "strategy_policy": "unified_v3",
+      "similarity_hints": false,
+      "visual_overview": true,
+      "problem_policy": "hierarchical_v1",
+      "recommendation_decay": {
+        "enabled": true,
+        "weight": 10
+      },
+      "verify-focus-geometry_pose": true,
+      "collision_merge": true,
+      "semanic_merge": true
+    },
+    "snapshot_mode": "shared_v1"
+  },
+  "local_models": {
+    "vision_python": ".runtime/models/vision_python",
+    "vggt_python": ".runtime/models/vggt_python",
+    "layout_stack": ".runtime/models/layout_stack",
+    "harmony_root": ".runtime/models/harmony_root"
+  },
+  "specialist_execution": "host_native",
+  "recommendation_policy": "native_v2",
+  "creator_batch": {
+    "scheduling_protocol": "stage_queues_v1",
+    "run_job_budget": {
+      "enabled": false,
+      "max_jobs": 6
+    },
+    "image_stage_slots": 6,
+    "mesh_stage_slots": 6,
+    "quota_retry_policy": "until_deadline",
+    "quota_wait_timeout_seconds": 5400,
+    "quota_backoff_seconds": 2,
+    "quota_backoff_max_seconds": 30,
+    "max_concurrent_jobs": 6,
+    "max_concurrent_mesh_requests": 6
+  },
+  "harness_protocol": "native_assisted_build_v1",
+  "require_scene_refine_review": false,
+  "host_wait_policy": {
+    "strategy": "interruptible_host_sleep",
+    "interval_seconds": 600,
+    "short_poll_fallback": false,
+    "validation": "requires_host_probe"
+  },
+  "perception": {
+    "gpu_lock_path": ".runtime/gpu.lock",
+    "gpu_timeout_seconds": 900,
+    "execution": "native_perception_fast_v1",
+    "geometry": "vggt",
+    "deadline_seconds": 360,
+    "vlm_deadline_seconds": 360,
+    "review_worker_mode": "subprocess",
+    "review_timeout_seconds": 30,
+    "geometry_timeout_seconds": 75,
+    "review_refinement": true,
+    "refine_timeout_seconds": 10,
+    "review_reserve_seconds": 60,
+    "provider": "azure_openai",
+    "api_protocol": "responses",
+    "base_url": "https://example.openai.azure.com/openai/v1/",
+    "api_key_env": "MATHES_LLM_KEY",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "high",
+    "bricks_flow": "inventory",
+    "mask_provider": "sam3",
+    "geometry_provider": "moge2",
+    "detector_provider": "dino",
+    "pose_enabled": true,
+    "io_profile": "compact_v1",
+    "planning_mode": "subagent_chain",
+    "subagent_chain": {
+      "recommended_chain": "camera0_constrained_3stage",
+      "max_attempts": 2,
+      "deadline_seconds": 900,
+      "enable_mask_repair": true,
+      "wall_residual_revise_m": 0.15,
+      "min_median_shape_iou": 0.65
+    },
+    "single_chain_3stage": {
+      "deadline_seconds": 900
+    },
+    "bounded_subagent": {
+      "max_attempts": 2,
+      "deadline_seconds": 900,
+      "dataflow": true,
+      "plan_repairs": 1
+    },
+    "role_options": {
+      "bg_camera": {
+        "effort": "high",
+        "max_output_tokens": 12288
+      },
+      "detect_inventory": {
+        "effort": "high",
+        "max_output_tokens": 16384
+      },
+      "relations_fronts": {
+        "effort": "high",
+        "max_output_tokens": 12288
+      },
+      "pose_audit_spatial": {
+        "effort": "high",
+        "max_output_tokens": 16384
+      },
+      "inventory": {
+        "effort": "high",
+        "max_output_tokens": 8192
+      },
+      "plan_revise": {
+        "effort": "high",
+        "max_output_tokens": 8192
+      },
+      "assets": {
+        "effort": "high",
+        "max_output_tokens": 8192
+      },
+      "fronts": {
+        "effort": "high",
+        "max_output_tokens": 8192
+      },
+      "spatial": {
+        "effort": "high",
+        "max_output_tokens": 8192
+      },
+      "pose_review": {
+        "effort": "high",
+        "max_output_tokens": 8192
+      }
+    },
+    "max_output_tokens": 8192
+  },
+  "creator_resources": {
+    "enabled": true,
+    "local_blender_slots": 3,
+    "inference_slots": null,
+    "inference_parallelism_confirmed": false,
+    "gateway_state_root": ".runtime/creator_lanes",
+    "accounts": [
+      {
+        "id": "primary",
+        "quota_group": "primary",
+        "key_env": "MATHES_GEN_KEY",
+        "mesh_slots": 6,
+        "image_slots": 6
+      }
+    ],
+    "inference_queue_timeout_seconds": 0,
+    "state_root": ".runtime/provider_resources",
+    "local_state_root": ".runtime/local_resources"
+  },
+  "verifier_gates": {
+    "delivery_policy": "binary_v1",
+    "reject_reference_below": 2.5,
+    "reject_identity_below": 3.0
+  },
+  "deployment_revision": "parallel_verifier_v1",
+  "scene_editing": "host_native",
+  "asset_delivery": "package_only",
+  "release_id": "mathes_0_1_0",
+  "require_release_match": true,
+  "runtime": {
+    "NATIVE3D_RUNS_ROOT": ".runtime/runs",
+    "NATIVE3D_DEPENDENCY_ROOT": ".",
+    "NATIVE3D_KEYS_ROOT": "keys",
+    "NATIVE3D_BLENDER": "blender",
+    "NATIVE3D_CURSOR_WORKSPACE": ".",
+    "NATIVE3D_PERCEPTION_CACHE_ROOT": ".runtime/perception_cache",
+    "NATIVE3D_VERIFIER_SHARED_ROOT": ".runtime/verifier_slots",
+    "NATIVE3D_VERIFIER_SHARED_SLOTS": "3",
+    "PYTHONUTF8": "1",
+    "PYTHONIOENCODING": "utf-8",
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "llm_api": {
+    "provider": "azure_openai",
+    "api_protocol": "responses",
+    "base_url": "https://example.openai.azure.com/openai/v1/",
+    "api_key_env": "MATHES_LLM_KEY"
+  },
+  "asset_cache": {
+    "enabled": true,
+    "read_enabled": false,
+    "mode": "visual_gate",
+    "root": ".runtime/cache/assets",
+    "image_long_edge": 512,
+    "judge_timeout_seconds": 150,
+    "judge_queue_timeout_seconds": 120,
+    "max_concurrent_judges": 8,
+    "api": {
+      "model": "gpt-6.1-sol",
+      "base_url": "https://example.openai.azure.com/openai/v1/",
+      "reasoning_effort": "high",
+      "max_output_tokens": 4096
+    },
+    "reuse_policy": "scene_visual_v2"
+  },
+  "mesh_cache": {
+    "enabled": true,
+    "root": ".runtime/cache/geometry",
+    "lock_timeout_seconds": 2,
+    "prewarm": false
+  },
+  "creator_correction": {
+    "enabled": true,
+    "api": {
+      "model": "gpt-6.1-sol",
+      "reasoning_effort": "high",
+      "max_output_tokens": 8192,
+      "timeout_seconds": 150
+    }
+  },
+  "scene_fitting": {
+    "mode": "occlusion_v1",
+    "camera_route": "auto",
+    "preview_samples": 12,
+    "timeout_seconds": 300,
+    "gpu_lock_path": ".runtime/gpu.lock"
+  }
+}

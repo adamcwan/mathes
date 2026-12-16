@@ -1,0 +1,28 @@
+{
+  "perception": {
+    "expert_chain": {
+      "template": "camera0_constrained_3stage",
+      "selection": "recommended",
+      "available": {
+        "geometry": ["moge2", "vggt", "da3_small"],
+        "detector": ["vlm_detect", "dino", "yolo_world"],
+        "mask": ["sam2", "sam3"]
+      },
+      "wait_seconds": 0
+    }
+  },
+  "expert_chains": {
+    "creator": {
+      "enabled": true,
+      "selection": "recommended",
+      "providers": ["hunyuan3d", "trellis", "triposr", "http_mesh"],
+      "input_modes": ["clean", "direct", "refine_mask", "text"],
+      "wait_seconds": 0
+    },
+    "verifier": {
+      "enabled": true,
+      "selection": "recommended",
+      "wait_seconds": 0
+    }
+  }
+}

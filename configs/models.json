@@ -1,0 +1,60 @@
+{
+  "moge2": [
+    "weights/moge/model.pt",
+    "third_party/MoGe/moge/model/v2.py"
+  ],
+  "sam2": [
+    "weights/sam2/sam2.1_hiera_tiny.pt",
+    "third_party/sam2/sam2/build_sam.py"
+  ],
+  "sam3": [
+    "weights/sam3/config.json",
+    "weights/sam3/model.safetensors",
+    "weights/sam3/tokenizer.json",
+    "weights/sam3/processor_config.json"
+  ],
+  "dino": [
+    "weights/dino/model.safetensors",
+    "weights/dino/config.json"
+  ],
+  "da3_small": [
+    "weights/da3_small/model.safetensors",
+    "weights/da3_small/config.json"
+  ],
+  "yolo_world": [
+    "weights/yolo_world/yolov8s-worldv2.pt",
+    "weights/clip/ViT-B-32.pt"
+  ],
+  "vggt": [
+    "weights/vggt/model.safetensors",
+    "harmony/vggt/vggt/models/vggt.py",
+    "harmony/floorplan/vggt_estimates/inference.py"
+  ],
+  "sam3d": [
+    "third_party/sam3d-stage1/sam3d_objects",
+    "third_party/dinov2-sam3d",
+    "weights/sam3d_stage1/pipeline.yaml"
+  ],
+  "trellis_cpp": [
+    "trellis_cpp/ss_flow.gguf",
+    "trellis_cpp/shape_flow_512.gguf",
+    "trellis_cpp/tex_flow_512.gguf",
+    "trellis_cpp/dinov3.gguf",
+    "trellis_cpp/ss_dec.gguf",
+    "trellis_cpp/shape_dec.gguf",
+    "trellis_cpp/tex_dec.gguf"
+  ],
+  "trellis": [
+    "trellis/source/trellis",
+    "trellis/pipeline.json"
+  ],
+  "triposr": [
+    "triposr/source/tsr",
+    "triposr/config.yaml",
+    "triposr/model.ckpt"
+  ],
+  "advisor_minilm": [
+    "advisor/tokenizer.json",
+    "advisor/onnx/model_quint8_avx2.onnx"
+  ]
+}

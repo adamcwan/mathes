@@ -1,0 +1,47 @@
+# Asset Subagent runtime skill registry
+version: 1
+root_relative: skills
+max_total_chars: 8000
+
+skills:
+  - id: runtime_modeling_api
+    path: asset_generator/runtime_modeling_api/SKILL.md
+    audience: asset_generator
+    always: false
+    on_demand_triggers: [cube, cyl, cable, primitive, execute]
+    max_chars: 2400
+
+  - id: blender_materials
+    path: asset_generator/blender_materials/SKILL.md
+    audience: asset_generator
+    always: false
+    on_demand_triggers: [material_feedback, color_feedback]
+    max_chars: 2500
+
+  - id: object_naming
+    path: asset_generator/object_naming/SKILL.md
+    audience: asset_generator
+    always: false
+    on_demand_triggers: [has_plan_parts]
+    max_chars: 1800
+
+  - id: render_verify_loop
+    path: asset_generator/render_verify_loop/SKILL.md
+    audience: asset_generator
+    always: false
+    on_demand_triggers: [renders_stale, consecutive_executes]
+    max_chars: 2000
+
+  - id: sim_ready_articulated
+    path: asset_generator/sim_ready_articulated/SKILL.md
+    audience: asset_generator
+    always: false
+    on_demand_triggers: [sim_ready_hint, joint_hint]
+    max_chars: 3200
+
+  - id: curve_modeling
+    path: asset_generator/curve_modeling/SKILL.md
+    audience: asset_generator
+    always: false
+    on_demand_triggers: [curve, bezier, handle, leaf, plant, flute, arch, organic]
+    max_chars: 2800

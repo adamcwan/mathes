@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mathes-3d"
+version = "0.1.0"
+description = "Tool-based scene reconstruction with Perception, Creator and Verifier experts"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.20,<2", "openai>=1.82,<4", "pydantic>=2.9,<3",
+    "numpy>=1.26,<3", "scipy>=1.12,<2", "Pillow>=10",
+    "PyYAML>=6", "requests>=2.31,<3", "jsonschema>=4.21,<5"
+]
+
+[project.optional-dependencies]
+advisor = ["onnxruntime>=1.18", "tokenizers>=0.20"]
+decomposition = ["manifold3d>=3.3,<5", "pymeshfix>=0.18,<0.19", "moderngl>=5.10", "trimesh>=4", "opencv-python-headless>=4.9", "Pillow>=10.1"]
+test = ["pytest>=8", "trimesh>=4"]
+mesh-python = ["trimesh>=4", "scikit-image>=0.23", "opencv-python-headless>=4.9"]
+
+[project.urls]
+Repository = "https://github.com/adamcwan/mathes"
+Homepage = "https://adamcwan.github.io/mathes-page/"
+Paper = "https://arxiv.org/abs/2612.10899"
+
+[project.scripts]
+mathes = "mathes_checkout.bootstrap:main"
+
+[tool.setuptools]
+packages = ["mathes_checkout"]
+package-dir = {mathes_checkout = "."}
+include-package-data = false
+
+[tool.setuptools.package-data]
+mathes_checkout = [
+    "mathes.json.example", "configs/deployed_codex_compact.json", "configs/models.json",
+    "configs/expert_chains.example.json", "native3d/**/*.py",
+    "native3d/prompts/*.md", "backends/vision/**/*.py", "scripts/*.py",
+    "legacy/**/*.py", "legacy/skills/**/*.md", "legacy/skills/registry.yaml",
+    "skills/**/*.md", "maintenance/*.py"
+]

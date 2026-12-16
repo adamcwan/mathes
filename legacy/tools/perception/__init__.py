@@ -1,0 +1,1 @@
+"""Perception → scene placement helpers."""

@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "paths": {
+    "workspace": "./.runtime",
+    "models": "./.runtime/models",
+    "blender": "auto"
+  },
+  "providers": {
+    "main_llm": {
+      "type": "azure_responses",
+      "base_url": "${MATHES_LLM_URL}",
+      "api_key_env": "MATHES_LLM_KEY"
+    },
+    "image_gen": {
+      "type": "tokenhub_image",
+      "model": "hy-image-v3.5-preview",
+      "accounts": "generation_pool"
+    },
+    "cloud_mesh": {
+      "type": "hunyuan3d",
+      "model": "hy-3d-3.1",
+      "accounts": "generation_pool"
+    },
+    "local_mesh": {
+      "type": "trellis",
+      "backend": "cpp"
+    }
+  },
+  "accounts": {
+    "generation_pool": [
+      {
+        "id": "primary",
+        "api_key_env": "MATHES_GEN_KEY",
+        "image_slots": 6,
+        "mesh_slots": 6
+      }
+    ]
+  },
+  "modules": {
+    "perception": {
+      "llm": "main_llm",
+      "geometry": "moge2",
+      "segmentation": "sam2",
+      "detector": "vlm_detect"
+    },
+    "creator": {
+      "llm": "main_llm",
+      "image": "image_gen",
+      "mesh": "cloud_mesh",
+      "mesh_fallback": "local_mesh",
+      "fine_grained": {
+        "enabled": false,
+        "max_assets": 5,
+        "deadline_seconds": 240,
+        "repair_review": true,
+        "cache": true
+      }
+    },
+    "verifier": {
+      "llm": "main_llm",
+      "visual_overview": true
+    },
+    "advisor": {
+      "embedding": false
+    }
+  },
+  "concurrency": {
+    "image": 6,
+    "mesh": 6,
+    "creator_llm": null,
+    "perception_llm": null,
+    "verifier_llm": null,
+    "local_blender": 3,
+    "local_gpu": 1,
+    "verifier_mesh_workers": 4,
+    "cache_judges": 8,
+    "decomposition_assets": 5,
+    "decomposition_llm": 4
+  },
+  "local_models": {
+    "install": [
+      "moge2",
+      "sam2",
+      "sam3",
+      "trellis_cpp"
+    ]
+  }
+}
