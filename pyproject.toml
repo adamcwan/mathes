@@ -19,7 +19,6 @@ dependencies = [
 [project.optional-dependencies]
 advisor = ["onnxruntime>=1.18", "tokenizers>=0.20"]
 decomposition = ["manifold3d>=3.3,<5", "pymeshfix>=0.18,<0.19", "moderngl>=5.10", "trimesh>=4", "opencv-python-headless>=4.9", "Pillow>=10.1"]
-test = ["pytest>=8", "trimesh>=4"]
 mesh-python = ["trimesh>=4", "scikit-image>=0.23", "opencv-python-headless>=4.9"]
 
 [project.urls]
@@ -41,5 +40,5 @@ mathes_checkout = [
     "configs/expert_chains.example.json", "native3d/**/*.py",
     "native3d/prompts/*.md", "backends/vision/**/*.py", "scripts/*.py",
     "legacy/**/*.py", "legacy/skills/**/*.md", "legacy/skills/registry.yaml",
-    "skills/**/*.md", "maintenance/*.py"
+    "skills/**/*.md"
 ]

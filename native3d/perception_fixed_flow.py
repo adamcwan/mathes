@@ -1,12 +1,7 @@
-"""Experimental bounded Perception calls over immutable, local brick evidence.
-
-No reconstruction, recursive agent loop, provider switching, or hidden reasoning
-logging. The default deployed CLI path remains unchanged during the experiment.
-"""
+"""Shared Perception evidence, model requests and scene-graph assembly."""
 from __future__ import annotations
 
 import base64
-import hashlib
 import io
 import json
 import math
@@ -14,7 +9,6 @@ import os
 import shutil
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -24,13 +18,6 @@ from .storage import read, write, digest
 
 VERSION = 'fixed_perception_experiment_v5_semantic_target_front'
 from .dependencies import BACKEND as STACK
-INDOOR_PROMPT = 'chair . dining table . cabinet . shelving unit . potted plant . floor lamp . vacuum cleaner . rug'
-INDOOR_REQUESTS = [
-    {'recipe': 'segment', 'provider': 'sam3', 'prompt': INDOOR_PROMPT},
-    {'recipe': 'objects_spatial', 'mask_provider': 'sam3', 'prompt': INDOOR_PROMPT,
-     'mode': 'visible_geometry', 'provider': 'moge2'},
-    {'recipe': 'room_structure', 'mask_provider': 'sam3', 'prompt': 'floor . wall', 'provider': 'moge2'},
-]
 
 
 def stack_modules():
@@ -39,26 +26,6 @@ def stack_modules():
     from pipeline.camera_fit import reference_camera
     from pipeline.node_assets import normalize_node_assets
     return reference_camera, normalize_node_assets
-
-
-def run_fixed_bricks(image, out, vision_python):
-    """Fresh local worker, one preset chain, no model planning/discovery round."""
-    stack_modules()
-    from pipeline.bricks_worker import BricksWorker
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=False)
-    start = time.perf_counter()
-    worker = BricksWorker(image, out, timeout=180, startup_timeout=90,
-        command=[str(vision_python), str(STACK / 'scripts/perception_bricks_worker.py'), '--image', str(image), '--out', str(out)])
-    try:
-        value = worker.run(INDOOR_REQUESTS)
-        write(out / 'fixed_batch.json', value['packet'])
-        write(out / 'fixed_timings.json', {'wall_seconds': time.perf_counter() - start,
-              'worker_ready': worker.ready, 'transport': value['transport'],
-              'new_model_nodes': value['new_model_nodes'], 'requests': INDOOR_REQUESTS})
-        return out / 'fixed_batch.json'
-    finally:
-        worker.close()
 
 
 def packed(value):
@@ -210,10 +177,6 @@ The harness already performed frame and scale conversion—do not recompute matr
 front_xy is your horizontal semantic front vector from the image (harness converts to yaw); provide it when doors, chair seat opening, sofa approach, or screens have a clear front; never assume all chairs face tables. Symmetric or unclear objects use null. For geometric orientation of rectangular rugs/walls use axis_xy (local +Y) instead of front_xy, never both.
 Round numbers to <=3 decimals. Give rough full-asset dimensions, never visible-only point extents. Refine draft positions instead of forcing occluded objects to visible point-cloud centers. Camera perspective skews projected arrows—do not copy 2D image arrows as world fronts.
 '''
-ANCHOR_PROMPT = COMMON + '''This call confirms nodes and candidate bindings only; do not describe small props or compute layout/orientation/scene_graph.
-Output {nodes:[{id:short_english_id,label:very_short_identity,candidates:[candidate_ids,...]}],anchor_id:stable_grounded_primary_node_id}.
-Prefer a visible tabletop as scale anchor (else visible floor cabinet); nodes without tool candidates use candidates=[]. List main walls separately without forcing right angles.
-'''
 ASSET_PROMPT = COMMON + ASSETS + '''This call fills assets for the given nodes only; do not add/delete/rename nodes or emit coordinates, graph, or numeric fronts. Inspect attached props carefully and state clear fronts relative to the host. Output {assets:...}.
 Check actual silhouettes and materials of prominent props from host crops without substituting common-object priors; describe uncertain items conservatively without confusing trays, stacked books, or cups by color alone. Preserve nesting when a support tray is visible and never add unseen utensils.
 Before describing cabinet functional structure, verify divider lines and handles to distinguish drawers from doors; when unclear, describe only visible panels.
@@ -221,48 +184,12 @@ Before describing cabinet functional structure, verify divider lines and handles
 SPACE_PROMPT = COMMON + SPACE + '''This call handles spatial layout and scene_graph for the given nodes only; do not add nodes or asset lists. Output {scene_graph:...,layout:...}.
 scene_graph must not list only on: retain key left/right/front/back/against edges; include facing only with clear visual evidence, never by furniture stereotype. Judge all directed nodes including appliances/vacuums, checking crops for small objects.
 '''
-LAYOUT_PROMPT = COMMON + '''Judge only major node positions, full sizes, and key scene_graph; semantic fronts are handled by a separate call—do not derive or emit front_xy or yaw_deg.
-Output {scene_graph:[[a,relation,b],...],layout:{id:{position_xyz:[x,y,z]_or_null,size_wdh:[w,d,h]_or_null,axis_xy:[x,y]_or_null}}}.
-position_xyz is bottom center, +X=image left, +Y=toward camera, +Z=up; metric scale is only the disclosed anchor assumption. Tools already applied camera transform, scale, and origin; do not recompute matrices. Visible point center is not full asset center—refine using the image; full sizes are rough estimates and occluded unknowns stay null.
-Use axis_xy only for rectangular rugs or room walls (local +Y), not furniture. Round tables need no axis. Round to 3 decimals.
-scene_graph uses given nodes only, keeping key left/right/front/back/against/on relations without exhaustive pairs, attached duplicates, or facing.
-'''
-FRONT_PROMPT = COMMON + '''This call judges semantic fronts of major directed assets only—no positions, sizes, yaw, or vectors.
-Each node_id card shows the asset crop on the left and 16 numbered candidate arrows on the right representing horizontal ground-plane directions projected by the predicted camera. Pick the arrow pointing outward from inside the asset through its functional front/opening (not the backrest or inward).
-Chairs/sofas: open seat approach; cabinets: door/drawer/open-shelf face; devices: main panel/display. Never assume chairs face tables or cabinets face room center; return null when occluded or ambiguous.
-Candidates are already projected on the ground plane by the harness—do not recompute angles or signs. 16 arrows span 360 deg (~22.5 deg steps) as a coarse estimate.
-Output {fronts:{node_id:{choice:int_0_to_15_or_null,cue:visible_front_cue_under_40_chars}}}. Return only given card nodes, no reports or coordinates.
-'''
 TARGET_FRONT_PROMPT = COMMON + '''This call judges semantic front target alignment for given seating/sofa nodes only—no coordinates, angles, or vectors.
 Each numbered crop matches card_node_order; inspect seat opening and functional centerline alongside the full image (outer backrest is not the front).
 If the visible functional axis clearly aims at a given node's center, return alignment="centered" and target_id (harness computes yaw from positions). If roughly angled/offset toward a target, return alignment="roughly_toward" without claiming centered; if front or target is occluded/unclear, return "uncertain" and null.
 Never assume all chairs face tables or fabricate symmetry. Inspect each seating item individually.
 Output {fronts:{seat_node_id:{alignment:"centered"|"roughly_toward"|"uncertain",target_id:given_node_id_or_null,cue:visual_cue_under_40_chars}}}, with no numeric angles or reports.
 '''
-SINGLE_PROMPT = COMMON + ASSETS + SPACE + '''Complete all perception in one call. Also return bindings={node_id:[candidate_id,...]} and anchor_id (stable grounded table/cabinet) for explicit binding; no long explanations.
-Verify prop shapes, materials, and support from host crops without inventing common utensils; describe uncertain small props conservatively. Include key left/right/front/back/against relations beyond on, and facing only with visual evidence. Provide fronts for all directed nodes including appliances.
-Output must contain exactly assets,scene_graph,layout,bindings,anchor_id.
-'''
-
-
-def validate_nodes(raw, bundle):
-    ids, bound = set(), set()
-    candidates = {r['id'] for r in bundle['candidates']}
-    if set(raw) != {'nodes', 'anchor_id'}:
-        raise ValueError('Node anchoring returned unexpected fields')
-    for node in raw['nodes']:
-        if set(node) != {'id', 'label', 'candidates'} or not isinstance(node['id'], str) or not node['id'] or node['id'] in ids:
-            raise ValueError('Invalid or duplicate node identity')
-        ids.add(node['id'])
-        if not isinstance(node['label'], str) or not node['label'].strip():
-            raise ValueError('A node needs an identity label')
-        for cid in node['candidates']:
-            if cid not in candidates or cid in bound:
-                raise ValueError('Unknown or multiply-bound candidate')
-            bound.add(cid)
-    if raw['anchor_id'] not in ids:
-        raise ValueError('Unknown scale anchor')
-    return raw
 
 
 def spatial_packet(bundle, nodes):
@@ -290,26 +217,6 @@ def spatial_packet(bundle, nodes):
             'metric_scale_assumption': {'anchor_height_m': expected_h, 'scale_factor': round(scale, 4),
                                         'status': 'plausible_single_image_estimate_not_GT'},
             'limits': bundle['limits'], 'camera': bundle['camera']}
-
-
-def metric_bundle(bundle):
-    """Select a disclosed geometric scale proposal, not a semantic inventory."""
-    tables = [r for r in bundle['candidates'] if 'table' in r['label'].lower() and r.get('visible_relative')]
-    cabinets = [r for r in bundle['candidates'] if 'cabinet' in r['label'].lower() and r.get('visible_relative')]
-    options = tables or cabinets
-    if not options:
-        return bundle
-    anchor = max(options, key=lambda r: (r['box'][2] - r['box'][0]) * (r['box'][3] - r['box'][1]))
-    nodes = {'nodes': [{'id': r['id'], 'label': r['label'], 'candidates': [r['id']]} for r in bundle['candidates']],
-             'anchor_id': anchor['id']}
-    packet = spatial_packet(bundle, nodes)
-    values = {r['id']: r for r in packet['nodes']}
-    rows = [{**{k: v for k, v in r.items() if k != 'visible_relative'},
-             **{k: v for k, v in values[r['id']].items() if k != 'id'}} for r in bundle['candidates']]
-    return {**bundle, 'candidates': rows, 'frame': {'axes': bundle['frame']['axes'], 'origin': packet['origin'],
-             'units': 'estimated_metres', 'scale_assumption': packet['metric_scale_assumption']},
-             'limits': ['visible_center/bounds are visible surfaces, NOT full dimensions or bottom centres',
-                        'All metric values rely on the disclosed anchor-height assumption; rough estimates only']}
 
 
 def prepare_bound_sidecar(nodes, bundle_dir, out, geometry_config):
@@ -380,155 +287,6 @@ def image_part(path):
         buf = io.BytesIO()
         image.save(buf, format='JPEG', quality=93)
     return {'type': 'input_image', 'image_url': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode(), 'detail': 'high'}
-
-
-def host_crops(bundle, private, out, nodes=None, small_fronts=False):
-    """Zoom by current candidate/identity boxes, never scene-specific answers."""
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-    candidates = {r['id']: r for r in bundle['candidates']}
-    if nodes is None:
-        groups = [{'id': r['id'], 'label': r['label'], 'candidates': [r['id']]} for r in bundle['candidates']]
-    else:
-        groups = nodes['nodes']
-    options = []
-    for node in groups:
-        label = (node['id'] + ' ' + node['label']).lower()
-        rows = [candidates[c] for c in node['candidates']]
-        if not rows:
-            continue
-        box = [min(r['box'][i] for r in rows) if i < 2 else max(r['box'][i] for r in rows) for i in range(4)]
-        area = (box[2] - box[0]) * (box[3] - box[1])
-        if small_fronts:
-            if area >= .09 or not any(w in label for w in ('chair', 'sofa', 'vacuum', 'cabinet', 'dresser', 'sideboard')):
-                continue
-        elif not any(w in label for w in ('table', 'cabinet', 'dresser', 'sideboard', 'shelf', 'shelving', 'bookcase', '桌', '柜', '书架')):
-            continue
-        options.append((area, node['id'], box))
-    kept = []
-    for area, iid, box in sorted(options, reverse=True):
-        duplicate = False
-        for _, _, old in kept:
-            intersection = max(0, min(box[2], old[2]) - max(box[0], old[0])) * max(0, min(box[3], old[3]) - max(box[1], old[1]))
-            old_area = (old[2] - old[0]) * (old[3] - old[1])
-            if intersection / max(area + old_area - intersection, 1e-8) > .6:
-                duplicate = True
-        if not duplicate:
-            kept.append((area, iid, box))
-        if len(kept) >= (2 if small_fronts else 4):
-            break
-    paths = []
-    if not kept:
-        write(out / 'manifest.json', [])
-        return paths
-    with Image.open(private['image']) as image:
-        w, h = image.size
-        for n, (_, iid, b) in enumerate(kept):
-            # Include the host's top edge and nearby attached items, not just mask pixels.
-            dx, dy = (b[2] - b[0]) * .08, (b[3] - b[1]) * .12
-            box = [max(0, b[0] - dx), max(0, b[1] - dy), min(1, b[2] + dx), min(1, b[3] + dy)]
-            crop = image.crop([int(box[i] * (w if i % 2 == 0 else h)) for i in range(4)]).convert('RGB')
-            crop.thumbnail((1024, 1024))
-            path = out / f'{n:02d}.jpg'
-            crop.save(path, quality=94)
-            paths.append(path)
-    write(out / 'manifest.json', [{'node_id': kept[i][1], 'candidate_bbox': kept[i][2], 'path': str(p)} for i, p in enumerate(paths)])
-    return paths
-
-
-def front_choice_cards(bundle, private, nodes, out, scope='all'):
-    """Project known horizontal hypotheses; never infer the semantic front."""
-    from .reference_bricks import kind
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-    by_id = {r['id']: r for r in bundle['candidates']}
-    camera = private['camera']
-    if not camera.get('frame'):
-        write(out / 'manifest.json', [])
-        return []
-    T = np.asarray(camera['frame']['camera_to_relative'], float)
-    K = np.asarray(camera['K_pixels'], float)
-    original = Image.open(private['image']).convert('RGB')
-    try:
-        font = ImageFont.truetype('arial.ttf', 16)
-    except OSError:
-        font = ImageFont.load_default()
-    manifest = []
-    for node in nodes['nodes']:
-        rows = [by_id[c] for c in node['candidates'] if by_id[c].get('visible_relative')]
-        if not rows:
-            continue
-        text = (node['id'] + ' ' + node['label'] + ' ' + ' '.join(r['label'] for r in rows)).lower()
-        k = kind(text)
-        if scope == 'seating' and k not in ('chair', 'armchair', 'sofa'):
-            continue
-        if k is None and not any(w in text for w in ('vacuum', '吸尘', '电视', 'screen', 'monitor')):
-            continue
-        # This is eligibility for a VLM query, not a direction decision.
-        point_rel = np.median([r['visible_relative'][1] for r in rows], axis=0)
-        point = T[:3, :3].T @ (point_rel - T[:3, 3])
-        if point[2] <= .1:
-            continue
-        b = [min(r['box'][i] for r in rows) if i < 2 else max(r['box'][i] for r in rows) for i in range(4)]
-        dx, dy = (b[2] - b[0]) * .12, (b[3] - b[1]) * .12
-        b = [max(0, b[0] - dx), max(0, b[1] - dy), min(1, b[2] + dx), min(1, b[3] + dy)]
-        w, h = original.size
-        crop = original.crop([int(b[i] * (w if i % 2 == 0 else h)) for i in range(4)])
-        crop.thumbnail((330, 380))
-        card = Image.new('RGB', (700, 430), 'white')
-        card.paste(crop, ((340 - crop.width) // 2, 40 + (380 - crop.height) // 2))
-        draw = ImageDraw.Draw(card)
-        draw.text((8, 8), node['id'], fill='black', font=font)
-        draw.text((355, 8), 'Projected FRONT choices (horizontal)', fill='black', font=font)
-        directions = []
-        base = (K @ point)[:2] / point[2]
-        for i in range(16):
-            yaw = math.radians(i * 22.5)
-            front = np.array([-math.sin(yaw), math.cos(yaw), 0.])
-            # Infinitesimal projected direction, not a semantic/geometric guess.
-            q = point + T[:3, :3].T @ front * .001
-            delta = (K @ q)[:2] / q[2] - base
-            delta = delta / max(np.linalg.norm(delta), 1e-8)
-            cx, cy = 390 + (i % 4) * 85, 85 + (i // 4) * 95
-            tip = np.array([cx, cy]) + delta * 25
-            origin = np.array([cx, cy]) - delta * 16
-            draw.line([tuple(origin), tuple(tip)], fill='#b00020', width=3)
-            perpendicular = np.array([-delta[1], delta[0]])
-            draw.polygon([tuple(tip), tuple(tip - 9*delta + 5*perpendicular), tuple(tip - 9*delta - 5*perpendicular)], fill='#b00020')
-            draw.text((cx - 8, cy + 30), str(i), fill='black', font=font)
-            directions.append({'choice': i, 'yaw_deg': (i*22.5 + 180) % 360 - 180,
-                               'projected_direction_xy': np.round(delta, 4).tolist()})
-        path = out / f'{len(manifest):02d}.jpg'
-        card.save(path, quality=95)
-        manifest.append({'node_id': node['id'], 'path': str(path), 'choices': directions,
-                         'basis': 'camera Jacobian of a horizontal unit direction at visible node centre; semantic choice remains VLM-only'})
-    write(out / 'manifest.json', manifest)
-    return [Path(r['path']) for r in manifest]
-
-
-def apply_front_choices(spatial, result, manifest):
-    expected = {r['node_id'] for r in manifest}
-    if set(result) != {'fronts'} or set(result['fronts']) != expected:
-        raise ValueError('Orientation call changed the frozen node scope')
-    out = json.loads(packed(spatial))
-    for iid, row in result['fronts'].items():
-        choice = row['choice']
-        if choice is not None and (isinstance(choice, bool) or not isinstance(choice, int) or not 0 <= choice < 16):
-            raise ValueError('Unknown projected front choice')
-        pose = out['layout'].get(iid)
-        if pose is None:
-            pose = {}
-            out['layout'][iid] = pose
-        # Direction routing is owned by Harness: the dedicated semantic call
-        # owns these IDs, including an explicit unknown. Null layout placeholders
-        # are not competing evidence and must never trigger an extra model call.
-        pose.pop('axis_xy', None)
-        pose.pop('front_xy', None)
-        pose['yaw_deg'] = None if choice is None else (choice * 22.5 + 180) % 360 - 180
-        target = row.get('faces_node')
-        if target and target != iid and target in out['layout']:
-            out['scene_graph'].append([iid, 'facing', target])
-    return out
 
 
 def apply_front_targets(spatial, result, expected_ids):
@@ -653,95 +411,3 @@ def merge_result(assets, spatial, nodes=None):
     result['scene_graph'] = list(dict.fromkeys(tuple(r) for r in result['scene_graph']))
     result['scene_graph'] = [list(r) for r in result['scene_graph']]
     return result
-
-
-def run_flow(config, bundle_dir, out, mode, *, model=None, effort='high', node_callback=None):
-    """Bounded one call, or A -> parallel(B,C); no LLM merge/confirmation."""
-    start = time.perf_counter()
-    from .config import profile_model
-    model = model or config.get('model') or profile_model('perception')
-    bundle_dir, out = Path(bundle_dir), Path(out)
-    out.mkdir(parents=True, exist_ok=False)
-    bundle, private = read(bundle_dir / 'bundle.json'), read(bundle_dir / 'bundle_private.json')
-    image = Path(private['image'])
-    kwargs = {'model': model, 'effort': effort}
-    annotated, details = bundle_dir / 'candidates.jpg', bundle_dir / 'details.jpg'
-    if mode == 'single':
-        crops = host_crops(bundle, private, out / 'host_crops')
-        packet = metric_bundle(bundle)
-        packet['host_crop_order'] = [r['node_id'] for r in read(out / 'host_crops/manifest.json')]
-        raw = api_call(config, 'single', SINGLE_PROMPT, packet, [image, annotated, *crops], out / 'single', **kwargs)
-        if set(raw) != {'assets', 'scene_graph', 'layout', 'bindings', 'anchor_id'}:
-            raise ValueError('Single-call output changed the contract')
-        nodes = {'nodes': [{'id': iid, 'label': (a if isinstance(a, str) else a['description']),
-                            'candidates': raw['bindings'].get(iid, [])} for iid, a in raw['assets'].items()], 'anchor_id': raw['anchor_id']}
-        validate_nodes(nodes, bundle)
-        result = merge_result(raw['assets'], {k: raw[k] for k in ('scene_graph', 'layout')}, nodes)
-        if node_callback:
-            node_callback(nodes)
-    elif mode in ('split', 'split_pose', 'split_seating', 'split_targets'):
-        anchor_input = {k: v for k, v in bundle.items() if k != 'candidates'}
-        anchor_input['candidates'] = [{k: v for k, v in r.items() if k != 'visible_relative'} for r in bundle['candidates']]
-        nodes = validate_nodes(api_call(config, 'anchor', ANCHOR_PROMPT, anchor_input, [image, annotated], out / 'anchor', **kwargs), bundle)
-        write(out / 'nodes.json', nodes)
-        if node_callback:
-            node_callback(nodes)
-        spatial = spatial_packet(bundle, nodes)
-        write(out / 'spatial_packet.json', spatial)
-        crops = host_crops(bundle, private, out / 'host_crops', nodes)
-        fronts = host_crops(bundle, private, out / 'front_crops', nodes, small_fronts=True)
-        separated_front = mode in ('split_pose', 'split_seating', 'split_targets')
-        cards = front_choice_cards(bundle, private, nodes, out / 'front_choices', scope='seating' if mode in ('split_seating', 'split_targets') else 'all') if separated_front else []
-        if mode == 'split_targets':
-            target_images = []
-            for card in cards:
-                path = card.with_name(card.stem + '_source_only.jpg')
-                with Image.open(card) as im:
-                    im.crop((0, 0, 340, 430)).save(path, quality=95)
-                target_images.append(path)
-        spatial_prompt = LAYOUT_PROMPT if mode == 'split_pose' else SPACE_PROMPT
-        if mode == 'split_seating':
-            spatial_prompt += '\nSeating/sofa fronts are assigned to a separate local orientation call; judge only their positions and sizes here, omitting their front_xy and facing relations, while still providing fronts for cabinets and appliances.'
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            b = pool.submit(api_call, config, 'assets', ASSET_PROMPT, {**nodes,
-                'host_crop_order': [r['node_id'] for r in read(out / 'host_crops/manifest.json')]}, [image, *crops], out / 'assets', **kwargs)
-            c = pool.submit(api_call, config, 'spatial', spatial_prompt, {'identities': nodes, 'geometry': spatial,
-                'front_crop_order': [r['node_id'] for r in read(out / 'front_crops/manifest.json')]}, [image, annotated, *fronts], out / 'spatial', **kwargs)
-            if separated_front:
-                front_prompt = TARGET_FRONT_PROMPT if mode == 'split_targets' else FRONT_PROMPT + '\nIf the visible functional front clearly points to a given node, also return faces_node: that node ID; else null (never stereotype chairs toward tables).'
-                d = pool.submit(api_call, config, 'fronts', front_prompt,
-                    {'card_node_order': [r['node_id'] for r in read(out / 'front_choices/manifest.json')],
-                     'possible_target_nodes': [{'id': n['id'], 'label': n['label']} for n in nodes['nodes']],
-                     'limits': 'Choose visible semantic front only; arrows are horizontal projections, not suggestions to face other furniture'},
-                    [image, *(target_images if mode == 'split_targets' else cards)], out / 'fronts', **kwargs)
-            assets, space = b.result(), c.result()
-            if separated_front:
-                if mode == 'split_pose' and any(r and ('front_xy' in r or 'yaw_deg' in r) for r in space['layout'].values()):
-                    raise ValueError('Layout-only call must not duplicate orientation judgement')
-                if mode == 'split_targets':
-                    space = apply_front_targets(space, d.result(), [r['node_id'] for r in read(out / 'front_choices/manifest.json')])
-                else:
-                    space = apply_front_choices(space, d.result(), read(out / 'front_choices/manifest.json'))
-        if set(assets) != {'assets'}:
-            raise ValueError('Asset call returned unexpected fields')
-        result = merge_result(assets['assets'], space, nodes)
-    else:
-        raise ValueError('Unknown fixed flow')
-    bindings = {n['id']: private['candidates'][n['candidates'][0]]['mask_path'] for n in nodes['nodes'] if n['candidates']}
-    write(out / 'perception.json', result)
-    write(out / 'reference_mask_bindings.json', bindings)
-    write(out / 'bindings_audit.json', nodes)
-    calls = [read(p) for p in sorted(out.glob('*/telemetry.json'))]
-    usage = {}
-    for call in calls:
-        u = call.get('usage', {})
-        for key, value in [('input_tokens', u.get('input_tokens', 0)), ('cached_input_tokens', u.get('input_tokens_details', {}).get('cached_tokens', 0)),
-                           ('output_tokens', u.get('output_tokens', 0)), ('reasoning_tokens', u.get('output_tokens_details', {}).get('reasoning_tokens', 0))]:
-            usage[key] = usage.get(key, 0) + value
-    receipt = {'submission_accepted': True, 'protocol': VERSION, 'mode': mode, 'model': model, 'effort': effort,
-               'report_path': str(out / 'perception.json'), 'wall_seconds': time.perf_counter() - start,
-               'node_count': len(result['assets']), 'usage': usage, 'api_calls': len(calls),
-               'limitations': ['One-image rough estimates, not GT; no quality acceptance implied by schema acceptance',
-                               'This experiment reuses raw brick evidence; cold GPU inference and SAM3D are separately timed']}
-    write(out / 'receipt.json', receipt)
-    return receipt
