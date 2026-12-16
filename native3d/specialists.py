@@ -14,9 +14,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
-from . import cameras
-from .blender import geometry_checks
-from .storage import locked, write, read
+from native3d.modeling import cameras
+from native3d.modeling.blender import geometry_checks
+from native3d.runtime.storage import locked, write, read
 
 LEGACY=Path(__file__).resolve().parents[1]/'legacy'
 
@@ -171,7 +171,7 @@ class Specialists:
 
     def asset_cache(self):
         import sqlite3
-        from .asset_cache import enabled,AssetCache
+        from native3d.creator.cache.library import enabled,AssetCache
         if not enabled(self.config):return None
         with self._creator_guard:
             if self._asset_cache is None:
@@ -181,7 +181,7 @@ class Specialists:
 
     def creator_data(self,paths,engine):
         """Job/library access without gateways, providers, model wiring or Blender."""
-        from .asset_cache import enabled
+        from native3d.creator.cache.library import enabled
         if not enabled(self.config):return self.creator(paths,engine)
         with self._creator_guard:
             key=str(paths.root)
@@ -190,8 +190,8 @@ class Specialists:
             legacy_imports()
             from assets.service import AssetTaskService
             from assets.scheduler import SchedulerConfig
-            from .assisted_profile import enabled as assisted
-            from .asset_batches import configured_job_budget
+            from native3d.runtime.profiles import enabled as assisted
+            from native3d.creator.batch import configured_job_budget
             run_max_jobs=configured_job_budget(self.config) or int(self.config.get('creator_batch',{}).get('run_max_jobs',32))
             data=AssetTaskService(run_id=paths.root.name,jobs_root=paths.root/'asset_jobs',library_root=paths.root/'assets/library',
                 blender_command=Path(engine.executable),empty_scene=paths.root/'assets/empty.blend',providers=None,default_mode='llm',
@@ -201,7 +201,7 @@ class Specialists:
                     'max_renders':16,'deadline_seconds':5400,**self.config.get('asset_subagent',{}).get('default_budget',{})})
             data.fast_generation_single_attempt=True;data.allow_unsized_requests=assisted(self.config)
             data.scheduler.restore_run_usage(data.store.list_jobs())
-            from .creator_local import configured_local_pool
+            from native3d.creator.local import configured_local_pool
             data.scheduler.local_compute_pool=configured_local_pool(self.config)
             self._creator_metadata[key]=data
             return data
@@ -236,29 +236,29 @@ class Specialists:
 
     def registry(self,folder):
         legacy_imports()
-        from providers.registry import build_offline_registry
+        from providers.registry import build_provider_registry
         gen=self.config.get('generation',{})
         primary=gen.get('mesh_provider','hunyuan3d') if self.config.get('mathes') else 'hunyuan3d'
         if self.config.get('mathes') and primary in ('hunyuan3d','http_mesh'):
-            from .creator_resources import configured_accounts
+            from native3d.creator.resources import configured_accounts
             key=configured_accounts(self.config,stage='mesh')[0]['key']
             gen={**gen,primary:{**gen[primary],'api_key':key}}
-        registry=build_offline_registry(str(folder),project_root=LEGACY,generation_cfg=gen)
+        registry=build_provider_registry(str(folder),project_root=LEGACY,generation_cfg=gen)
         if (primary in ('hunyuan3d','http_mesh') and self.config.get('creator_resources',{}).get('enabled')
                 and (self.config.get('mathes') or gen.get('hunyuan3d',{}).get('backend')!='hunyuan36_direct')):
-            from .creator_provider_pool import PooledGenerationProvider
+            from native3d.creator.generation.provider_pool import PooledGenerationProvider
             base=registry.resolve_generation(primary)
             if hasattr(base,'request_fingerprint'):
                 registry.register_generation(primary,PooledGenerationProvider(base,self.config))
-        from .creator_mesh_fallback import install
+        from native3d.creator.generation.provider_pool import install
         return install(registry,self.config,folder)
 
     def verify(self,task,engine):
         if self.config.get('verification',{}).get('mode')=='api_fixed':
-            from .fixed_verifier import verify_fixed
+            from native3d.verifier.fixed import verify_fixed
             return verify_fixed(self,task,engine)
         if self.config.get('verification',{}).get('mode')=='four_way':
-            from .verification import verify_four_way
+            from native3d.verifier.verification import verify_four_way
             return verify_four_way(self,task,engine)
         folder=Path(task['folder']);manifest=task['manifest'];evidence=[];diagnostic_count=0
         rendered=[]
@@ -316,8 +316,8 @@ class Specialists:
     def perceive(self,task,folder):
         legacy_imports()
         if self.config.get('perception_mode','vlm_refine')=='vlm_refine':
-            from .refinement import RefineRequest,refine
-            from .perception_contract import ScenePerception,validate_result
+            from native3d.perception.geometry.refinement import RefineRequest,refine
+            from native3d.perception.contracts import ScenePerception,validate_result
             observations=[]
             def refine_layout(**kwargs):
                 result=refine(**kwargs);observations.append(result)
@@ -332,9 +332,10 @@ class Specialists:
             return {**validate_result(result,task,observations),'usage':usage}
         from providers.contracts import PerceptionRequest
         registry=self.registry(folder)
+        providers = ('layout_http', 'vggt', 'vggt_outdoor')
         def analyze(provider,request):
-            if provider not in ('layout_http','vggt','vggt_outdoor','sam3d'):
-                raise ValueError('Select an explicit real perception provider; auto/fixture fallback is disabled')
+            if provider not in providers:
+                raise ValueError('Select a perception provider from ' + ', '.join(providers))
             req=PerceptionRequest.model_validate({**request,'image_uri':task['reference_image']})
             bundle=registry.resolve_perception(provider).analyze(req).model_dump(mode='json')
             images=[]
@@ -345,7 +346,7 @@ class Specialists:
             bundle['image_paths']=images
             write(folder/(uuid.uuid4().hex+'.json'),bundle)
             return bundle
-        params={'type':'object','properties':{'provider':{'enum':['layout_http','vggt','vggt_outdoor','sam3d']},'request':PerceptionRequest.model_json_schema()},'required':['provider','request']}
+        params={'type':'object','properties':{'provider':{'enum':list(providers)},'request':PerceptionRequest.model_json_schema()},'required':['provider','request']}
         submit={'type':'object','properties':{'status':{'enum':['completed','partial']},'summary':{'type':'string'},'estimates':{'type':'array','items':{'type':'object'}},'uncertainties':{'type':'array','items':{'type':'string'}}},'required':['status','summary','estimates','uncertainties']}
         system=(Path(__file__).parent/'prompts/perception.md').read_text(encoding='utf-8')
         return self.loop('perception',folder).run(system,task,
@@ -359,14 +360,14 @@ class Specialists:
 
     def _creator(self,paths,engine,slot=None):
         if self.config.get('specialist_execution')=='host_native':
-            from .deployment import load_environment
+            from native3d.runtime.deployment import load_environment
             load_environment(include_creator=True,config=self.config)
         legacy_imports()
         from assets.service import AssetTaskService
         from assets.scheduler import SchedulerConfig
         from agents.asset_llm_wiring import wire_asset_llm_subagent
         key=str(paths.root)+(f':pipeline-{slot}' if slot is not None else '')
-        from .deployment import check_creator_endpoint
+        from native3d.runtime.deployment import check_creator_endpoint
         check_creator_endpoint(self.config)
         if key in self._creators:return self._creators[key]
         empty=paths.root/'assets/empty.blend'
@@ -384,7 +385,7 @@ class Specialists:
              'llm':{'model':model,'base_url':os.environ.get('NATIVE3D_BASE_URL','https://openrouter.ai/api/v1'),
                     'reasoning_effort':os.environ.get('NATIVE3D_REASONING_EFFORT','minimal')},
              'skills':self.config.get('skills',{})}
-        from .asset_batches import configured_job_budget
+        from native3d.creator.batch import configured_job_budget
         run_max_jobs=configured_job_budget(self.config) or int(self.config.get('creator_batch',{}).get('run_max_jobs',32))
         service=AssetTaskService(run_id=paths.root.name,jobs_root=paths.root/'asset_jobs',
             library_root=paths.root/'assets/library',blender_command=Path(engine.executable),empty_scene=empty,
@@ -400,11 +401,11 @@ class Specialists:
             if str(paths.root) in self._creator_metadata:
                 service.scheduler=self._creator_metadata[str(paths.root)].scheduler;service.worker.scheduler=service.scheduler
             else:service.scheduler.restore_run_usage(service.store.list_jobs())
-            from .creator_local import configured_local_pool
+            from native3d.creator.local import configured_local_pool
             service.scheduler.local_compute_pool=configured_local_pool(self.config)
         service.scheduler.config.max_concurrent_jobs=self._creator_limit('max_concurrent_jobs',3)
         service.scheduler.config.max_provider_calls=self._creator_limit('max_concurrent_mesh_requests',3)
-        from .creator_stage_queues import enabled as stage_queues_enabled
+        from native3d.creator.queues import enabled as stage_queues_enabled
         if stage_queues_enabled(self.config):
             # The finite run admission budget bounds task count, not stage or
             # VLM concurrency. Only providers hold image/mesh generation slots.
@@ -413,7 +414,7 @@ class Specialists:
         service.scheduler.config.max_blender_processes=self._creator_limit('max_blender_processes',1)
         sub=wire_asset_llm_subagent(service,cfg,project_root=LEGACY,output_dir=paths.root/'asset_jobs'/('logs' if slot is None else f'logs_pipeline_{slot}'))
         service.fast_generation_single_attempt=True
-        from .assisted_profile import enabled
+        from native3d.runtime.profiles import enabled
         service.allow_unsized_requests=enabled(self.config)
         sub.config.require_initialize_first=False
         sub.native_text_fallback=bool(self.config.get('generation',{}).get('allow_native_text_fallback',False)) and (self.config.get('generation',{}).get('hunyuan3d',{}).get('backend')!='hunyuan36_direct' and self.config.get('generation',{}).get('mesh_provider','hunyuan3d') not in {'trellis','triposr'})
@@ -457,7 +458,7 @@ class Specialists:
                     # stopped. Never force-reclaim while its futures are live.
                     if getattr(service,'scheduler',None):service.scheduler.reset_worker_resources()
                     service.recover_interrupted_jobs(force=True,parent_run_id=paths.root.name)
-                    from .creator_stage_queues import enabled as stage_queues_enabled
+                    from native3d.creator.queues import enabled as stage_queues_enabled
                     count=service.scheduler.config.run_max_jobs if stage_queues_enabled(self.config) else self._creator_limit('max_concurrent_jobs',3)
                     running={};slots=list(range(count))
                     with ThreadPoolExecutor(max_workers=count,thread_name_prefix='creator-pipeline') as pool:
@@ -507,7 +508,7 @@ class Specialists:
 
     def _process_creator_job(self,paths,service,engine,job_id,slot):
         with locked(paths.root/'asset_jobs'/job_id/'pipeline.lock',timeout=0):
-            from .execution_limits import local_deadline
+            from native3d.runtime.execution import local_deadline
             job=service.store.load(job_id)
             if job.status not in ('QUEUED','REVISION_QUEUED'):return job
             deadline=time.time()+job.budget.deadline_seconds
@@ -526,10 +527,10 @@ class Specialists:
                 job.error_message='Current owning batch deadline expired before starting the queued job'
                 service.store.append_event(job,'batch_deadline',job.error_message,context);return job
             token=local_deadline.set(deadline)
-            from .inference import request_deadline
+            from native3d.runtime.inference import request_deadline
             request_token=request_deadline.set(deadline)
             try:
-                from .creator_correction import prepare as prepare_correction
+                from native3d.creator.review.correction import prepare as prepare_correction
                 route=prepare_correction(paths,service,job,self.config)
                 if route and route.get('handoff'):
                     job.status='FAILED_RETRYABLE';job.error_code='E_CREATOR_HANDOFF'
@@ -538,7 +539,7 @@ class Specialists:
                     return job
                 cache=self.asset_cache()
                 if cache is not None and job.revision==0:
-                    from .asset_cache_identity import intent
+                    from native3d.creator.cache.identity import intent
                     record=read(service.store.job_dir(job_id)/'request_scope.json',{})
                     if record:
                         request=intent(record['spec'],record.get('context'))
@@ -555,8 +556,8 @@ class Specialists:
                                 service.store.append_event(job,'provider_pending',job.error_message);return job
                             result=self._run_creator_pipeline(paths,service,engine,job_id,slot)
                             try:
-                                from .asset_package import prepare_asset
-                                from .creator_local import configured_local_pool
+                                from native3d.creator.package import prepare_asset
+                                from native3d.creator.local import configured_local_pool
                                 from contextlib import nullcontext
                                 current=result.current_revision()
                                 if current and current.visual_verification and current.visual_verification.delivery_decision=='keep':
@@ -568,7 +569,7 @@ class Specialists:
                                         with pool.slot() if pool else nullcontext():
                                             package=prepare_asset(engine,result.published.model_dump(mode='json'),result.asset_id,
                                                 paths.root/'assets/prepared'/job_id,members=record['spec'].get('members'),requested_size=record['spec'].get('size_wdh'))
-                                            from .asset_cache_prepare import ensure_prepared
+                                            from native3d.creator.cache.preparation import ensure_prepared
                                             package=ensure_prepared(engine,package,self.config,paths.root/'assets/prepared'/job_id/'canonical')
                                         write(service.store.job_dir(job_id)/'delivery/asset.json',package)
                                         admitted=cache.admit(paths.root,result,record['spec'],package,record.get('context'))
@@ -595,11 +596,11 @@ class Specialists:
     def create(self,paths,items,engine):
         with locked(paths.root/'asset_jobs/service.lock'):
             service=self.creator_data(paths,engine);out=[]
-            from .asset_cache import enabled as cache_enabled
+            from native3d.creator.cache.library import enabled as cache_enabled
             use_cache=cache_enabled(self.config)
-            from .quality_policy import enabled as revision_enabled
+            from native3d.advisor.quality_policy import enabled as revision_enabled
             if use_cache or revision_enabled(self.config):
-                from .asset_cache_identity import request_context,public_projection
+                from native3d.creator.cache.identity import request_context,public_projection
                 context=request_context(read(paths.state,{}))
             for item in items:
                 try:
@@ -610,7 +611,7 @@ class Specialists:
                         raise ValueError('Persisted run asset-job budget exhausted; no new generation submitted')
                     if item['strategy']!='3d_gen':raise ValueError('Native Creator supports only fast 3d_gen; procedural generation is unavailable')
                     if not item.get('idempotency_key'):raise ValueError('Each asset item requires idempotency_key')
-                    from .assisted_profile import enabled
+                    from native3d.runtime.profiles import enabled
                     if not item.get('size_wdh') and not enabled(self.config):raise ValueError('Each asset item requires size_wdh [width,depth,height] metres')
                     if enabled(self.config) and item.get('members'):
                         item['description']+= ('\nPreserve the requested semantic assembly and its actual support relationships. Members are binding IDs, not extra objects. Do not invent a host for a contents-only request; do not include contents supported by an independent neighboring host.' if revision_enabled(self.config) else '\nGenerate exactly one main host with the contents explicitly described above and in required_parts. Members are binding IDs, not extra objects. Preserve the reference arrangement; do not duplicate the host.')
@@ -618,7 +619,7 @@ class Specialists:
                     signatures=read(signatures_path,{})
                     signature=json.dumps(item,sort_keys=True)
                     if enabled(self.config) and item.get('reference_image_uri'):
-                        from .storage import digest
+                        from native3d.runtime.storage import digest
                         signature=json.dumps([item,digest(Path(item['reference_image_uri']))],sort_keys=True)
                     key=item['idempotency_key']
                     if key in signatures and signatures[key]!=signature:raise ValueError('Asset idempotency key reused with different specification')
@@ -641,7 +642,7 @@ class Specialists:
             return out
 
     def manage(self,paths,action,job_id,engine,instructions=None,acceptance_source='explicit_manage_accept'):
-        from .local_mesh_runtime import LOCAL_MESH_ERRORS
+        from native3d.creator.generation.local_mesh import LOCAL_MESH_ERRORS
         if action not in ('status','wait','accept','revise','cancel','resume'):raise ValueError('Unsupported asset action')
         with locked(paths.root/'asset_jobs/service.lock'):
             service=self.creator_data(paths,engine)
@@ -661,7 +662,7 @@ class Specialists:
                     event='resume_local_mesh';message='Resume local mesh from retained image and fallback receipt; no cloud resubmission'
                     details={'previous_error':job.error_code}
                 elif job.error_code=='E_FAST_VERIFY':
-                    from .creator_review_recovery import request_resume
+                    from native3d.creator.review.cache import request_resume
                     details=request_resume(service.store.job_dir(job_id),job)
                     event='resume_review';message='Explicit review-only recovery of the retained mesh; no generation'
                 elif job.error_code=='E_BATCH_DEADLINE':
@@ -679,7 +680,7 @@ class Specialists:
                 service.store.append_event(job,event,message,details)
                 action='status'
             if action=='accept' and job.status=='PUBLISHING':
-                from .creator_publication import publication_state
+                from native3d.creator.publication import publication_state
                 if not getattr(service,'trusted_canonical_receipts',False):
                     raise ValueError('E_PUBLICATION_PROFILE_CHANGED: restore the owning Creator profile before recovery')
                 publication=publication_state(service.store.job_dir(job_id),job.revision)
@@ -700,7 +701,7 @@ class Specialists:
                 if cache is not None:
                     try:cache.invalidate_job(paths,job_id,instructions or 'asset_revision')
                     except Exception as exc:cache.audit(paths.root.name,job_id,'invalidation_failed',error_type=type(exc).__name__)
-            from .creator_review_recovery import recovery_card
+            from native3d.creator.review.cache import recovery_card
             recovery=recovery_card(paths.root/'asset_jobs'/job_id,job)
             if recovery:result.setdefault('data',{})['review_recovery']=recovery
             if action=='accept' and result.get('ok'):
@@ -718,9 +719,9 @@ class Specialists:
             data=result.get('data',{})
             if data.get('status')=='REVIEW_READY' and data.get('delivery_policy')=='binary_v1' and data.get('delivery_decision')=='keep':
                 return self.manage(paths,'accept',job_id,engine,acceptance_source='creator_binary_keep')
-        from .asset_cache import enabled as cache_enabled
+        from native3d.creator.cache.library import enabled as cache_enabled
         if cache_enabled(self.config):
-            from .asset_cache_identity import public_projection
+            from native3d.creator.cache.identity import public_projection
             return public_projection(result)
         return result
 
@@ -728,11 +729,11 @@ class Specialists:
         with locked(paths.root/'asset_jobs/service.lock'):
             from assets.front_yaw_picker import load_job_front_pick,pending_front_yaw_deg
             creator=self.creator_data(paths,engine)
-            from .asset_cache import enabled as cache_enabled
-            from .asset_package import current_prepared_package
+            from native3d.creator.cache.library import enabled as cache_enabled
+            from native3d.creator.package import current_prepared_package
             package=current_prepared_package(paths,job_id) if cache_enabled(self.config) else None
             if cache_enabled(self.config) and package:
-                from .asset_package import build_package_import_code
+                from native3d.creator.package import build_package_import_code
                 published=creator.store.load(job_id).published
                 code=build_package_import_code(package,published,placement,**fit)
                 return code+'\nfor _obj in _collection.all_objects:_obj["native3d_creator_job_id"]='+repr(job_id)+'\n'

@@ -8,11 +8,9 @@ from providers.contracts import (
     GenerationProvider,
     PerceptionProvider,
 )
-from providers.fixture import FixtureGenerationProvider, FixturePerceptionProvider
 from providers.harmony_vggt import HarmonyVggtPerceptionProvider
 from providers.vggt_outdoor import OutdoorVggtPerceptionProvider
 from providers.layout_http import LayoutHttpPerceptionProvider
-from providers.sam3d import Sam3dPerceptionProvider
 from providers.unavailable import UnavailableGenerationProvider, UnavailablePerceptionProvider
 
 
@@ -36,7 +34,7 @@ class ProviderRegistry:
 
     def resolve_perception(self, requested: str = "auto") -> PerceptionProvider:
         if requested == "auto":
-            for name in ("layout_http", "vggt", "sam3d", "fixture"):
+            for name in ("layout_http", "vggt"):
                 if name not in self._perception:
                     continue
                 prov = self._perception[name]
@@ -50,8 +48,7 @@ class ProviderRegistry:
 
     def resolve_generation(self, requested: str = "auto") -> GenerationProvider:
         if requested == "auto":
-            # Resolve exactly the configured provider. Never silently replace an
-            # unavailable local provider with cloud generation or fixtures.
+            # Respect the configured provider even when it is unavailable.
             for name in (self.default_generation,):
                 if name not in self._generation:
                     continue
@@ -73,27 +70,18 @@ class ProviderRegistry:
         return out
 
 
-def build_offline_registry(
+def build_provider_registry(
     assets_dir: str,
     *,
     project_root: str | Path | None = None,
     generation_cfg: dict[str, Any] | None = None,
 ) -> ProviderRegistry:
-    """Build providers for a run.
-
-    Always registers fixture + layout_http.
-    Registers Hunyuan3D even without a key so production generation fails clearly.
-    """
+    """Register the configured perception and mesh providers for one run."""
     reg = ProviderRegistry()
-    reg.register_perception("fixture", FixturePerceptionProvider())
     reg.register_perception("unavailable", UnavailablePerceptionProvider())
-    # Always register; analyze() returns skipped_tasks if the local service is down.
     reg.register_perception("layout_http", LayoutHttpPerceptionProvider())
-    # Harmony VGGT + SAM3D: adapters live in-process; heavy models stay in other envs.
     reg.register_perception("vggt", HarmonyVggtPerceptionProvider())
     reg.register_perception("vggt_outdoor", OutdoorVggtPerceptionProvider())
-    reg.register_perception("sam3d", Sam3dPerceptionProvider())
-    reg.register_generation("fixture", FixtureGenerationProvider(assets_dir))
     reg.register_generation("unavailable", UnavailableGenerationProvider())
 
     cfg = dict(generation_cfg or {})

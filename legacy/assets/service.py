@@ -28,8 +28,8 @@ from providers.registry import ProviderRegistry
 from state.atomic_io import atomic_copy, file_sha256
 from state.manifest_inspector import ManifestInspector
 from state.tool_result import ArtifactRef, ImageRef, StateChanges, ToolFailure, ToolResult
-from native3d.creator_local import with_scheduler_local_pool
-from native3d.creator_publication import with_publication_guard
+from native3d.creator.local import with_scheduler_local_pool
+from native3d.creator.publication import with_publication_guard
 
 
 def accept_missing_provider_mesh(job: AssetJob) -> str | None:
@@ -77,7 +77,7 @@ class AssetTaskService:
         inspector: ManifestInspector | None = None,
         scheduler_config: SchedulerConfig | None = None,
         allowed_strategies: list[str] | None = None,
-        default_mode: str = "fixture",
+        default_mode: str = "llm",
         llm_runner: Any = None,
         default_wait_seconds: float = 900.0,
         default_job_budget: dict[str, Any] | None = None,
@@ -104,15 +104,8 @@ class AssetTaskService:
         self.max_create_attempts_per_asset = int(max_create_attempts_per_asset)
         self.worker = AssetWorker(
             store=self.store,
-            library=self.library,
             scheduler=self.scheduler,
-            validator=self.validator,
-            blender_command=blender_command,
-            empty_scene=empty_scene,
-            providers=providers,
-            allowed_strategies=self.allowed_strategies,  # type: ignore[arg-type]
             llm_runner=llm_runner,
-            default_mode=default_mode,
         )
         self.blender_command = Path(blender_command)
         self.empty_scene = Path(empty_scene)
@@ -333,6 +326,9 @@ class AssetTaskService:
         return n
 
     def submit(self, **kwargs: Any) -> ToolResult:
+        mode = kwargs.get("mode") or self.default_mode
+        if mode != "llm":
+            raise ToolFailure.of("E_INVALID_ARGUMENT", f"Unsupported asset mode: {mode}")
         self.recover_interrupted_jobs()
         if kwargs.get("procedural_code"):
             raise ToolFailure.of(
@@ -507,9 +503,6 @@ class AssetTaskService:
             )
 
         self.scheduler.reserve_run_job(self.run_id)
-        mode = kwargs.get("mode") or self.default_mode
-        if mode not in {"fixture", "llm"}:
-            mode = self.default_mode
         job = AssetJob(
             job_id=new_id("job_"),
             request_id=kwargs.get("request_id") or new_id("req_"),
@@ -524,7 +517,6 @@ class AssetTaskService:
             budget=budget,
             provider=kwargs.get("provider") or "auto",
             priority=int(kwargs.get("priority") or 0),
-            seed_procedural_code=kwargs.get("seed_procedural_code"),
             mode=mode,  # type: ignore[arg-type]
             status="QUEUED",
         )
@@ -746,11 +738,11 @@ class AssetTaskService:
             cand_path = Path(cur.candidate_blend)
             if cur.candidate_sha256 and file_sha256(cand_path)!=cur.candidate_sha256:
                 raise ToolFailure.of('E_ASSET_CHANGED','Reviewed revision changed; verify a new revision before accepting it')
-            from native3d.creator_publication import begin_processing
+            from native3d.creator.publication import begin_processing
             begin_processing()
             job.status = "PUBLISHING"
             self.store.append_event(job, "publishing", "publishing accepted revision")
-            from native3d.creator_finish_cache import canonical_receipt_current
+            from native3d.creator.review.cache import canonical_receipt_current
             reuse_canonical=(getattr(self,'trusted_canonical_receipts',False)
                              and canonical_receipt_current(cand_path,job,cur.validation))
             if not reuse_canonical:
@@ -766,7 +758,7 @@ class AssetTaskService:
                 # external edit if publication is interrupted after the save.
                 cur.candidate_sha256=file_sha256(cand_path)
                 if getattr(self,'trusted_canonical_receipts',False):
-                    from native3d.creator_finish_cache import write_canonical_receipt
+                    from native3d.creator.review.cache import write_canonical_receipt
                     write_canonical_receipt(cand_path,job,cur.validation)
             else:
                 self.store.append_event(job,'canonicalization_reused','Unchanged reviewed revision; no second Blender canonicalization')

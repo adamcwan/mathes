@@ -8,7 +8,7 @@ from typing import Any
 from assets.contracts import PublishRecord, ValidationReport, utc_now
 from assets.pose_descriptor import AssetPoseDescriptor, load_pose_descriptor
 from state.atomic_io import atomic_copy, atomic_write_json, file_sha256, read_json
-from native3d.storage import locked
+from native3d.runtime.storage import locked
 
 
 class AssetLibrary:

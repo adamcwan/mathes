@@ -33,8 +33,8 @@ from agents.material_audit import audit_material_colors
 from assets.canonical_pose import build_canonical_pose, pose_descriptor_from_canonical
 from assets.footprint_axis_snap import FootprintAxisSnapConfig
 from assets.front_yaw_picker import FrontYawPicker
-from native3d.creator_timing import timed_job_stage
-from native3d.creator_local import with_scheduler_local_pool
+from native3d.creator.queues import timed_job_stage
+from native3d.creator.local import with_scheduler_local_pool
 from assets.contracts import (
     AssetJob,
     AssetPlan,
@@ -229,8 +229,6 @@ class AssetSubagent:
         self.clean_view_verifier = clean_view_verifier
         self.footprint_axis_snap = footprint_axis_snap or FootprintAxisSnapConfig()
         self.front_yaw_picker = front_yaw_picker
-        # Smoke tests set this to an existing glb. Provider HTTP is skipped.
-        self.replay_glb_path: Path | None = None
 
     def job_workspace_root(self, job_id: str) -> Path:
         return self.store.job_dir(job_id) / "workspace"
@@ -257,7 +255,7 @@ class AssetSubagent:
         man=None
         config=getattr(self,'config',None);capture_diagnostics={}
         if getattr(config,'fused_normalization',False) or getattr(config,'fused_pose_inspection',False):
-            from native3d.creator_normalization import captured_manifest
+            from native3d.creator.generation.normalization import captured_manifest
             man=captured_manifest(blend,loop.workspace.inspector,checkpoint_id=checkpoint_id,
                                   manifest_version=manifest_version,diagnostics=capture_diagnostics)
         if man is not None:
@@ -1145,12 +1143,12 @@ class AssetSubagent:
         args={'target_description':job.description or job.display_name,
               'prompt':job.description or job.display_name,'view_strategy':self.config.clean_view_strategy,
               'provider':self.config.mesh_provider}
-        from native3d.creator_correction import fixed_arguments
+        from native3d.creator.review.correction import fixed_arguments
         job_dir=self.store.job_dir(job.job_id)
         args=fixed_arguments(job_dir,args)
         route_path=job_dir/'creator_route.json'
         if route_path.is_file() and not (job_dir/'correction/route.json').is_file():
-            from native3d.creator_routes import arguments
+            from native3d.creator.routing import arguments
             args=arguments(job_dir,job,args,json.loads(route_path.read_text(encoding='utf-8')))
         refs=[]
         for ref in job.reference_images:
@@ -1175,7 +1173,7 @@ class AssetSubagent:
             operation['status']='running';atomic_write_json(path,operation)
             try:
                 if args.get('input_mode') in ('direct','text'):
-                    from native3d.creator_routes import generate
+                    from native3d.creator.routing import generate
                     result=generate(self,job,loop,args)
                 else:
                     result=self._reference_to_mesh(job,loop,args,round_idx=job.usage.rounds)
@@ -1349,7 +1347,7 @@ class AssetSubagent:
     def _resolve_image_gen_client(self):
         if self.image_gen_client is not None:
             return self.image_gen_client
-        raise RuntimeError("Image generation is not configured; no fixture fallback is allowed")
+        raise RuntimeError("Image generation is not configured")
 
     @timed_job_stage('reference_preparation')
     def _generate_clean_view(
@@ -1470,7 +1468,7 @@ class AssetSubagent:
 
             anchor_gate = _verify_anchor
             if self.config.cache_clean_view_reviews:
-                from native3d.creator_review_cache import cached_anchor_gate
+                from native3d.creator.review.cache import cached_anchor_gate
                 anchor_gate=cached_anchor_gate(anchor_gate,reviewer=self.clean_view_verifier,
                     folder=self.store.job_dir(job.job_id)/'review_cache',
                     request={'reference_image_uri':str(ref_uri),'asset_id':job.asset_id,
@@ -1725,22 +1723,8 @@ class AssetSubagent:
         """Clean view then image-to-3d. A failed step is returned to the model."""
         self._check_task_deadline()
         if args.get('retained_mesh_input'):
-            from native3d.creator_correction import retained_mesh
+            from native3d.creator.review.correction import retained_mesh
             return retained_mesh(self,job,loop,args,round_idx)
-        if self.replay_glb_path is not None:
-            prompt = str(args.get("prompt") or job.description or job.display_name or "").strip()
-            return self._run_mesh_generation(
-                job,
-                loop,
-                {
-                    "mode": "text_to_3d",
-                    "provider": "replay",
-                    "prompt": prompt or "replay existing mesh",
-                },
-                tool_name="reference_to_mesh",
-                round_idx=round_idx,
-                require_plan=False,
-            )
         operation_path=self.generator_dir(job.job_id)/'reference_operation.json'
         operation=json.loads(operation_path.read_text(encoding='utf-8')) if operation_path.exists() else None
         signature=hashlib.sha256(json.dumps(args,sort_keys=True).encode()).hexdigest()
@@ -1798,7 +1782,7 @@ class AssetSubagent:
 
     @staticmethod
     def _check_task_deadline():
-        from native3d.execution_limits import check_deadline
+        from native3d.runtime.execution import check_deadline
         try:check_deadline()
         except TimeoutError as exc:raise ToolFailure.of('E_BUDGET_EXCEEDED','Creator task deadline exceeded; no further generation submitted') from exc
 
@@ -1823,7 +1807,7 @@ class AssetSubagent:
         source=Path(candidate.blend_path)
         completed_joint=None
         if self.config.joint_quality_front and source.suffix.lower()=='.blend':
-            from native3d.creator_joint_flow import completed_joint_report
+            from native3d.creator.review.joint import completed_joint_report
             completed_joint=completed_joint_report(self,job,source)
         recovery=self.generator_dir(job.job_id)/'recovery'/candidate.candidate_id
         target=recovery/'normalize/candidate.blend'
@@ -1833,7 +1817,7 @@ class AssetSubagent:
                 atomic_copy(source,target)
             else:
                 from assets.strategy import normalize_generated_glb
-                from native3d.execution_limits import remaining_timeout
+                from native3d.runtime.execution import remaining_timeout
                 self.scheduler.acquire_blender(timeout_seconds=remaining_timeout(120))
                 try:
                     normalized=normalize_generated_glb(job=job,generated_glb=source,
@@ -1842,20 +1826,22 @@ class AssetSubagent:
                         part_id=job.internal_plan.parts[0].part_id if job.internal_plan and job.internal_plan.parts else 'whole_asset',
                         footprint_axis_snap=self.footprint_axis_snap,capture_manifest=self.config.fused_normalization)
                 finally:self.scheduler.release_blender()
-                job.usage.blender_internal_execs+=1;self.store.save(job)
+                if (getattr(normalized, 'metadata', None) or {}).get('blender_started', True):
+                    job.usage.blender_internal_execs += 1
+                self.store.save(job)
                 if not normalized.ok or not normalized.candidate_blend:
                     raise ToolFailure.of(normalized.error_code or 'E_BLENDER_EXEC',normalized.error_message or 'Retained mesh normalization failed')
         # Recovery writes to its own folder; raw meshes, normalized candidates
         # and earlier orientation/quality evidence remain untouched.
         if self.front_yaw_picker is not None:
-            from native3d.execution_limits import remaining_timeout
+            from native3d.runtime.execution import remaining_timeout
             pick_dir=target.parent/'front_pick'
             if completed_joint is not None:
                 _,evidence=completed_joint
                 candidate.metadata['front_pick']=dict(evidence['front_result'])
                 candidate.metadata['quality_recovery']=evidence['record_path']
             elif self.config.joint_quality_front:
-                from native3d.creator_joint_flow import prepare_front
+                from native3d.creator.review.joint import prepare_front
                 candidate.metadata['front_pick']=prepare_front(self,job,target,pick_dir)
             elif not (pick_dir/'front_pick.json').is_file():
                 self.front_yaw_picker.run(blend_path=target,out_dir=pick_dir,
@@ -1961,7 +1947,7 @@ class AssetSubagent:
 
         if not result.ok:
             error_code=result.error.code if result.error else ''
-            from native3d.local_mesh_runtime import LOCAL_MESH_ERRORS
+            from native3d.creator.generation.local_mesh import LOCAL_MESH_ERRORS
             if error_code in LOCAL_MESH_ERRORS:
                 return recover(result.summary,error_code)
             if error_code in {'E_PROVIDER_QUOTA','E_PROVIDER_REJECTED','E_CREATOR_RESOURCE_WAIT',
@@ -2109,138 +2095,104 @@ class AssetSubagent:
                 f'Text-to-3D prompt has {len(description)} characters; it must be fewer than 900 (maximum 899). '
                 'Stopped this asset text fallback immediately. No provider request, automatic retry or truncation.',
                 prompt_characters=len(description), max_characters=899, provider_submitted=False, retry_allowed=False)
-        replay_path = self.replay_glb_path
-        if replay_path is not None:
-            from providers.contracts import GeneratedAsset
-
-            replay = Path(replay_path)
-            if not replay.is_file():
-                raise ToolFailure.of(
-                    "E_PROVIDER_FAILED",
-                    f"replay glb missing: {replay}",
-                )
-            provider = None
-            generated = GeneratedAsset(
-                asset_id=job.asset_id,
-                provider="replay",
-                glb_path=str(replay),
-                metadata={"reused": True, "replay": True},
+        provider = self._resolve_generation_provider(provider_name)
+        route_file = self.store.job_dir(job.job_id) / 'creator_route.json'
+        if route_file.is_file():
+            from native3d.creator.generation.provider_pool import MeshFallbackProvider
+            selected = json.loads(route_file.read_text(encoding='utf-8'))['resolved']
+            if selected['locked_provider']:
+                if provider_name != selected['mesh_provider']:
+                    raise ToolFailure.of('E_INVALID_ARGUMENT', 'Provider is locked for this job')
+                if isinstance(provider, MeshFallbackProvider):
+                    provider = provider.primary
+        caps = {c.name: c for c in provider.capabilities()}
+        need = "image_to_3d" if mode == "image_to_3d" else "text_to_3d"
+        if need not in caps or not caps[need].available:
+            raise ToolFailure.of(
+                "E_PROVIDER_UNAVAILABLE",
+                f"provider cannot do {need}: {getattr(caps.get(need), 'reason', 'unavailable')}",
             )
+
+        candidate_id = f"cand_{loop.action_seq + 1:03d}_{mode}"
+        cand_dir = self._candidates_root(job) / candidate_id
+        cand_dir.mkdir(parents=True, exist_ok=True)
+
+        gen_request = GenerationRequest(
+            asset_id=job.asset_id,
+            display_name=job.display_name,
+            description=description,
+            negative_prompt=negative,
+            reference_type="image" if mode == "image_to_3d" else "text",
+            reference_image_uri=ref_uri,
+            reference_views=reference_views if mode == "image_to_3d" else [],
+            target_dimensions_m=job.constraints.target_dimensions_m,
+        )
+
+
+        cached = self._load_provider_cache(provider, job.asset_id, gen_request)
+        billed_http = False
+        if cached is not None:
+            generated = cached
             job.usage.provider_cache_hits += 1
-            billed_http = False
-            candidate_id = f"cand_{loop.action_seq + 1:03d}_{mode}"
-            cand_dir = self._candidates_root(job) / candidate_id
-            cand_dir.mkdir(parents=True, exist_ok=True)
-        else:
-            if self._fixture_forbidden_for_3d_gen(job, provider_name):
-                raise ToolFailure(
-                    ToolError(
-                        code="E_INVALID_ARGUMENT",
-                        message=(
-                            "fixture is disabled for every 3d_gen production job; "
-                            "use Hunyuan3D or stop"
-                        ),
-                        retryable=False,
-                    )
+        elif job.usage.provider_calls >= job.budget.max_provider_calls:
+            raise ToolFailure(
+                ToolError(
+                    code="E_BUDGET_EXCEEDED",
+                    message=(
+                        f"asset job provider budget exceeded "
+                        f"({job.budget.max_provider_calls}); no cached mesh to reuse"
+                    ),
+                    retryable=False,
                 )
-            provider = self._resolve_generation_provider(provider_name)
-            route_file = self.store.job_dir(job.job_id) / 'creator_route.json'
-            if route_file.is_file():
-                from native3d.creator_mesh_fallback import MeshFallbackProvider
-                selected = json.loads(route_file.read_text(encoding='utf-8'))['resolved']
-                if selected['locked_provider']:
-                    if provider_name != selected['mesh_provider']:
-                        raise ToolFailure.of('E_INVALID_ARGUMENT', 'Provider is locked for this job')
-                    if isinstance(provider, MeshFallbackProvider):
-                        provider = provider.primary
-            caps = {c.name: c for c in provider.capabilities()}
-            need = "image_to_3d" if mode == "image_to_3d" else "text_to_3d"
-            if need not in caps or not caps[need].available:
-                raise ToolFailure.of(
-                    "E_PROVIDER_UNAVAILABLE",
-                    f"provider cannot do {need}: {getattr(caps.get(need), 'reason', 'unavailable')}",
-                )
-
-            candidate_id = f"cand_{loop.action_seq + 1:03d}_{mode}"
-            cand_dir = self._candidates_root(job) / candidate_id
-            cand_dir.mkdir(parents=True, exist_ok=True)
-
-            gen_request = GenerationRequest(
-                asset_id=job.asset_id,
-                display_name=job.display_name,
-                description=description,
-                negative_prompt=negative,
-                reference_type="image" if mode == "image_to_3d" else "text",
-                reference_image_uri=ref_uri,
-                reference_views=reference_views if mode == "image_to_3d" else [],
-                target_dimensions_m=job.constraints.target_dimensions_m,
             )
-
-
-            cached = self._load_provider_cache(provider, job.asset_id, gen_request)
-            billed_http = False
-            if cached is not None:
-                generated = cached
-                job.usage.provider_cache_hits += 1
-            elif job.usage.provider_calls >= job.budget.max_provider_calls:
+        else:
+            from native3d.runtime.execution import remaining_timeout
+            self.scheduler.acquire_provider(timeout_seconds=remaining_timeout(job.budget.deadline_seconds))
+            try:
+                self._check_task_deadline()
+                if hasattr(provider, 'generate_with_budget'):
+                    generated = provider.generate_with_budget(gen_request,
+                        job.budget.max_provider_calls-job.usage.provider_calls)
+                else:
+                    generated = provider.generate(gen_request)
+            except ToolFailure:
+                raise
+            except ProviderUnavailableError as e:
                 raise ToolFailure(
                     ToolError(
-                        code="E_BUDGET_EXCEEDED",
-                        message=(
-                            f"asset job provider budget exceeded "
-                            f"({job.budget.max_provider_calls}); no cached mesh to reuse"
-                        ),
+                        code="E_PROVIDER_UNAVAILABLE",
+                        message=str(e)[:600],
                         retryable=False,
                     )
-                )
-            else:
-                from native3d.execution_limits import remaining_timeout
-                self.scheduler.acquire_provider(timeout_seconds=remaining_timeout(job.budget.deadline_seconds))
-                try:
-                    self._check_task_deadline()
-                    if hasattr(provider, 'generate_with_budget'):
-                        generated = provider.generate_with_budget(gen_request,
-                            job.budget.max_provider_calls-job.usage.provider_calls)
-                    else:
-                        generated = provider.generate(gen_request)
-                except ToolFailure:
-                    raise
-                except ProviderUnavailableError as e:
-                    raise ToolFailure(
-                        ToolError(
-                            code="E_PROVIDER_UNAVAILABLE",
-                            message=str(e)[:600],
-                            retryable=False,
-                        )
-                    ) from e
-                except Exception as e:  # noqa: BLE001
-                    from native3d.local_mesh_runtime import LOCAL_MESH_ERRORS
-                    local_code=getattr(e,'native3d_error_code',None)
-                    if local_code in LOCAL_MESH_ERRORS:
-                        raise ToolFailure(ToolError(code=local_code,message=str(e)[:600],retryable=True)) from e
-                    if getattr(e,'submission_rejected',False):
-                        code='E_PROVIDER_QUOTA' if getattr(e,'quota_exceeded',False) else 'E_PROVIDER_REJECTED'
-                        raise ToolFailure(ToolError(code=code,message=str(e)[:600],
-                                                    retryable=bool(getattr(e,'quota_exceeded',False)))) from e
-                    loader=getattr(provider,'_load_pending_task',None)
-                    pending=loader(job.asset_id) if loader else None
-                    if pending and pending.get('status')=='cloud_completed':
-                        raise ToolFailure.of('E_MESH_DOWNLOAD_PENDING','Cloud mesh completed; resume retained download, never submit another generation') from e
-                    if pending and pending.get('status') in {'submitting','submitted','polling','unknown'}:
-                        raise ToolFailure.of('E_PROVIDER_PENDING','Retained mesh request may still be running; preserve its identity, never switch generation modes') from e
-                    if isinstance(e,TimeoutError) and 'E_CREATOR_RESOURCE_WAIT' in str(e):
-                        raise ToolFailure.of('E_CREATOR_RESOURCE_WAIT',str(e)[:600]) from e
-                    self.scheduler.record_usage(job, provider_calls=getattr(e,'native3d_provider_attempts',1))
-                    raise ToolFailure(
-                        ToolError(
-                            code="E_PROVIDER_FAILED",
-                            message=str(e)[:600],
-                            retryable=False,
-                        )
-                    ) from e
-                finally:
-                    self.scheduler.release_provider()
-                billed_http = not bool((generated.metadata or {}).get("reused"))
+                ) from e
+            except Exception as e:  # noqa: BLE001
+                from native3d.creator.generation.local_mesh import LOCAL_MESH_ERRORS
+                local_code=getattr(e,'native3d_error_code',None)
+                if local_code in LOCAL_MESH_ERRORS:
+                    raise ToolFailure(ToolError(code=local_code,message=str(e)[:600],retryable=True)) from e
+                if getattr(e,'submission_rejected',False):
+                    code='E_PROVIDER_QUOTA' if getattr(e,'quota_exceeded',False) else 'E_PROVIDER_REJECTED'
+                    raise ToolFailure(ToolError(code=code,message=str(e)[:600],
+                                                retryable=bool(getattr(e,'quota_exceeded',False)))) from e
+                loader=getattr(provider,'_load_pending_task',None)
+                pending=loader(job.asset_id) if loader else None
+                if pending and pending.get('status')=='cloud_completed':
+                    raise ToolFailure.of('E_MESH_DOWNLOAD_PENDING','Cloud mesh completed; resume retained download, never submit another generation') from e
+                if pending and pending.get('status') in {'submitting','submitted','polling','unknown'}:
+                    raise ToolFailure.of('E_PROVIDER_PENDING','Retained mesh request may still be running; preserve its identity, never switch generation modes') from e
+                if isinstance(e,TimeoutError) and 'E_CREATOR_RESOURCE_WAIT' in str(e):
+                    raise ToolFailure.of('E_CREATOR_RESOURCE_WAIT',str(e)[:600]) from e
+                self.scheduler.record_usage(job, provider_calls=getattr(e,'native3d_provider_attempts',1))
+                raise ToolFailure(
+                    ToolError(
+                        code="E_PROVIDER_FAILED",
+                        message=str(e)[:600],
+                        retryable=False,
+                    )
+                ) from e
+            finally:
+                self.scheduler.release_provider()
+            billed_http = not bool((generated.metadata or {}).get("reused"))
 
         if billed_http:
             self.scheduler.record_usage(job, provider_calls=int((generated.metadata or {}).get('provider_attempts',1)))
@@ -2297,7 +2249,8 @@ class AssetSubagent:
             )
         finally:
             self.scheduler.release_blender()
-        job.usage.blender_internal_execs += 1
+        if (getattr(normalized, 'metadata', None) or {}).get('blender_started', True):
+            job.usage.blender_internal_execs += 1
 
         if not normalized.ok or not normalized.candidate_blend:
             raise ToolFailure.of(
@@ -2310,7 +2263,7 @@ class AssetSubagent:
         if self.front_yaw_picker is not None:
             try:
                 if self.config.joint_quality_front:
-                    from native3d.creator_joint_flow import prepare_front
+                    from native3d.creator.review.joint import prepare_front
                     front_pick_meta=prepare_front(self,job,normalized.candidate_blend,front_pick_dir)
                 else:
                     pick = self.front_yaw_picker.run(
@@ -2614,7 +2567,7 @@ class AssetSubagent:
             ),
             orientation_verifier_available=self.orientation_verifier is not None,
         )
-        from native3d.creator_quick_review import enabled as quick_review_enabled
+        from native3d.creator.review.quick import enabled as quick_review_enabled
         if quick_review_enabled(self.verifier):
             checks=['artifact_integrity','observability','geometry_facts','external_visual']
         want_external = "external_visual" in checks
@@ -2628,7 +2581,7 @@ class AssetSubagent:
             front=(candidate.metadata.get('front_pick') or {}) if candidate is not None else {}
             if front.get('deferred_joint_review'):
                 def studio_renderer(*a,**kw):
-                    from native3d.creator_render_bundle import render_review_bundle
+                    from native3d.creator.generation.finalization import render_review_bundle
                     images=render_review_bundle(front,self.front_yaw_picker,*a,**kw)
                     if not kw.get('include_world_axes'):
                         job.usage.blender_internal_execs+=int(front.get('render_invocations_this_call',0))
@@ -2652,14 +2605,14 @@ class AssetSubagent:
             def _ext(**kw):
                 candidate=next((c for c in loop.candidates if c.candidate_id==loop.active_candidate_id),None)
                 if candidate is not None and candidate.metadata.get('quality_recovery'):
-                    from native3d.creator_joint_flow import completed_joint_report
+                    from native3d.creator.review.joint import completed_joint_report
                     report,evidence=completed_joint_report(self,job,candidate.blend_path,
                         record_path=candidate.metadata['quality_recovery'])
                     joint_state.update(used=True,evidence=evidence)
                     return report
                 if (self.config.joint_quality_front and self.front_yaw_picker is not None and candidate is not None
                         and (candidate.metadata.get('front_pick') or {}).get('deferred_joint_review')):
-                    from native3d.creator_joint_flow import review_and_apply
+                    from native3d.creator.review.joint import review_and_apply
                     report,evidence=review_and_apply(self,job,loop,candidate,kw.get('render_paths') or [],
                                                     round_index=job.usage.verifier_calls)
                     joint_state.update(used=True,evidence=evidence)
@@ -2916,12 +2869,6 @@ class AssetSubagent:
         root.mkdir(parents=True, exist_ok=True)
         return root
 
-    def _fixture_forbidden_for_3d_gen(self, job: AssetJob, provider_name: str) -> bool:
-        if str(provider_name or "").strip() != "fixture":
-            return False
-        strategy = str(job.strategy_resolved or job.strategy_requested or "").strip()
-        return strategy == "3d_gen"
-
     def _load_provider_cache(
         self, provider: Any, asset_id: str, request: Any | None = None
     ):
@@ -2951,7 +2898,7 @@ class AssetSubagent:
     def _generate_3d(
         self, job: AssetJob, loop: _LoopState, args: dict[str, Any]
     ) -> ToolResult:
-        """Legacy unified generate_3d tool (replay / auto strategy)."""
+        """Generate a mesh from the selected asset plan."""
         return self._run_mesh_generation(
             job,
             loop,
@@ -3669,7 +3616,7 @@ class AssetSubagent:
                 p.part_id for p in job.internal_plan.parts
             ]
         if self.config.fused_finalization and wf == '3d_gen':
-            from native3d.creator_finalization import canonicalize_and_validate
+            from native3d.creator.generation.finalization import canonicalize_and_validate
             report=canonicalize_and_validate(self.blender_command,candidate,asset_id=job.asset_id,
                 validator=self.validator,required_parts=required,
                 target_dimensions_m=job.constraints.target_dimensions_m,poly_budget=job.constraints.poly_budget)
@@ -3734,7 +3681,7 @@ class AssetSubagent:
             loop.latest_visual,
         )
         if self.config.fused_review_rendering:
-            from native3d.creator_finish_cache import write_canonical_receipt
+            from native3d.creator.review.cache import write_canonical_receipt
             write_canonical_receipt(cand_dst,job,report)
         # Copy renders into revision if needed
         render_dst = rev_dir / "renders"

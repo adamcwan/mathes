@@ -29,7 +29,7 @@ PENDING_TASK_NAME = "pending_task.json"
 
 
 def load_hunyuan3d_api_key(path: str | Path) -> str:
-    from native3d.credentials import read_credential
+    from native3d.runtime.credentials import read_credential
     return read_credential(path)
 
 

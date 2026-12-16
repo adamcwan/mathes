@@ -17,9 +17,9 @@ DEFAULT_BLENDER = _blender()
 
 
 def run(script, *, blender=DEFAULT_BLENDER, cwd=None, log=None, timeout=900, factory_startup=False):
-    from native3d.local_mesh_runtime import stop_owned_child
-    from native3d.creator_local import process_identity
-    from native3d.storage import write
+    from native3d.creator.generation.local_mesh import stop_owned_child
+    from native3d.creator.local import process_identity
+    from native3d.runtime.storage import write
     script=Path(script).resolve()
     if not script.is_file() or not Path(blender).is_file():
         raise FileNotFoundError('Blender executable and script must exist')

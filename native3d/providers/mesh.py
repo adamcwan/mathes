@@ -6,9 +6,9 @@ import re
 import time
 import requests
 
-from ..execution_limits import remaining_timeout
-from ..storage import read,write
-from ..waiting import pause
+from native3d.runtime.execution import remaining_timeout
+from native3d.runtime.storage import read,write
+from native3d.runtime.execution import pause
 
 
 class HttpMesh:

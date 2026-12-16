@@ -2,8 +2,8 @@
 import math
 from pathlib import Path
 
-from .fitting_world import lighting_controls
-from .storage import digest, read
+from native3d.modeling.fitting.fitting_world import lighting_controls
+from native3d.runtime.storage import digest, read
 
 
 def _values(value, count):

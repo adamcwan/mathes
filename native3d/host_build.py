@@ -161,7 +161,7 @@ def save_scene(path,*,intent='',addresses_issue_ids=None,repair_attempts=None):
     automatically. Singular execution_ref or plural execution_refs are accepted.
     """
     import bpy
-    from native3d.repair_experience import clean_attempts
+    from native3d.advisor.experience.history import clean_attempts
     attempts,warnings=clean_attempts(repair_attempts)
     linked=list(dict.fromkeys(list(addresses_issue_ids or [])+[i for r in attempts for i in r['issue_ids']]))
     path=Path(path).resolve();path.parent.mkdir(parents=True,exist_ok=True)

@@ -6,8 +6,8 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from native3d.chain_plan import MODES,require
-from native3d.storage import read
+from native3d.runtime.chain_plan import MODES,require
+from native3d.runtime.storage import read
 from native3d.config import config_path,load_config
 
 

@@ -10,7 +10,7 @@ sys.path.insert(0,str(ROOT))
 
 def main():
     if len(sys.argv)==3 and sys.argv[1]=='--supervise':
-        from native3d.perception_task import supervise
+        from native3d.perception.task import supervise
         supervise(sys.argv[2]);return
     from native3d.config import config_path, load_config
     p=argparse.ArgumentParser();p.add_argument('--image',type=Path,required=True)
@@ -28,7 +28,7 @@ def main():
     p.add_argument('--chain-attempts',type=int,choices=[1,2])
     p.add_argument('--wait-for',choices=['inventory','core','complete'],default=None)
     p.add_argument('--wait-seconds',type=float,default=None)
-    from native3d.brick_contracts import PAPER_TASKS
+    from native3d.perception.bricks.contracts import PAPER_TASKS
     group=p.add_argument_group('Optional Perception brick outputs (separate job)')
     group.add_argument('--brick-task',choices=PAPER_TASKS,nargs='+')
     group.add_argument('--reuse-run',type=Path)
@@ -43,7 +43,7 @@ def main():
     group.add_argument('--fresh-pose',action='store_true')
     p.add_argument('--deadline',type=int,default=900);a=p.parse_args()
     if a.brick_task:
-        from native3d.perception_bricks import run
+        from native3d.perception.bricks.executor import run
         if any((a.wait_for,a.wait_seconds is not None,a.planning_mode,a.chain_selection,
                 a.chain_template,a.chain_attempts,a.no_pose,a.model,a.effort,a.flow)):
             p.error('Brick outputs are isolated jobs. Do not mix scene scheduling options.')
@@ -67,7 +67,7 @@ def main():
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=True);folder=out/a.name
     # A second launcher invocation collects the retained result, never silently
     # duplicates a still-running or interrupted perception job.
-    from native3d.perception_task import control_path
+    from native3d.perception.task import control_path
     if folder.exists() and not (control_path(folder)/'spec.json').exists():
         receipt=folder/'receipt.json'
         if receipt.exists():
@@ -82,7 +82,7 @@ def main():
             for key in ('geometry','mask','detector'):
                 selected=getattr(a,key+'_provider')
                 if selected and retained.get('providers',{}).get(key)!=selected:
-                    raise RuntimeError('Existing job uses a different provider; use a new output/name for a new experiment.')
+                    raise RuntimeError('Existing job uses a different provider. Choose a new output directory or job name.')
             if retained.get('protocol') not in ('inventory_bricks_v1','single_chain_3stage_v1','subagent_brick_chain_v1'):
                 raise RuntimeError('Existing task uses an incompatible format. Choose a new output directory or name.')
             print(json.dumps(retained,ensure_ascii=False));return
@@ -92,7 +92,7 @@ def main():
     if provider.get('bricks_flow','inventory') != 'inventory':
         p.error('Use the bundled inventory flow')
     a.wait_for=a.wait_for or 'inventory'
-    from native3d.perception_task import start,collect
+    from native3d.perception.task import start,collect
     options={'model':a.model or provider['model'], 'effort':a.effort or provider['reasoning_effort'],
              'geometry-provider':a.geometry_provider or provider.get('geometry_provider','moge2'),
              'mask-provider':a.mask_provider or provider.get('mask_provider','sam3'),

@@ -234,7 +234,7 @@ GEN_FINISH_ASSET_DESCRIPTION = (
     "Recovery: verify_asset or regenerate."
 )
 
-# Legacy aliases (old unified schema / replay)
+# Unified asset tools
 
 SET_ASSET_PLAN_DESCRIPTION = SET_PLAN_DESCRIPTION
 

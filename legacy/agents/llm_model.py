@@ -12,8 +12,14 @@ from typing import Any
 from openai import OpenAI
 
 from agents.prompt_contracts import extract_rationale
-from agents.scripted_model import ScriptedDecision
 from providers.openai_compat import is_deepseek_api, reasoning_request_kwargs
+
+
+@dataclass
+class ToolDecision:
+    tool: str
+    arguments: dict[str, Any]
+    thought: str = ""
 
 
 @dataclass
@@ -93,7 +99,7 @@ class LLMDecisionModel:
         *,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
-    ) -> ScriptedDecision:
+    ) -> ToolDecision:
         round_index = self._reserve_round()
         last_err: Exception | None = None
         attempts = 1 + self.max_retries
@@ -130,7 +136,7 @@ class LLMDecisionModel:
                         enabled=not fallback_non_thinking,
                     )
                 )
-                from native3d.inference import complete
+                from native3d.runtime.inference import complete
                 resp = complete(self.client, create_kwargs)
                 resp_dump = _safe_dump(resp)
                 response_finish_reason, response_usage = _response_metadata(resp)
@@ -141,7 +147,7 @@ class LLMDecisionModel:
                     round_index=round_index,
                     reasoning_mode=reasoning_mode,
                 )
-                from native3d.protocol import validate_decision
+                from native3d.runtime.protocol import validate_decision
                 validate_decision(decision, tools)
                 self._save_record(record, resp_dump=resp_dump)
                 return decision
@@ -179,7 +185,7 @@ class LLMDecisionModel:
         latency_ms: int,
         round_index: int,
         reasoning_mode: str,
-    ) -> tuple[ScriptedDecision, LLMCallRecord]:
+    ) -> tuple[ToolDecision, LLMCallRecord]:
         choice = resp.choices[0]
         msg = choice.message
         content = getattr(msg, "content", None) or ""
@@ -226,7 +232,7 @@ class LLMDecisionModel:
         model_note = str(content).strip() if content else ""
         thought = rationale or model_note
 
-        decision = ScriptedDecision(tool=name, arguments=args, thought=thought[:2000])
+        decision = ToolDecision(tool=name, arguments=args, thought=thought[:2000])
         record = LLMCallRecord(
             round_index=round_index,
             model=self.model,

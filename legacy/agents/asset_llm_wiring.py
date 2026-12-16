@@ -27,12 +27,12 @@ def _image_api_key(
     if image_cfg.get("enabled") is False:
         return ""
     if cfg.get('mathes'):
-        from native3d.creator_resources import configured_accounts
+        from native3d.creator.resources import configured_accounts
         return configured_accounts(cfg,stage='image')[0]['key']
     if image_cfg.get('provider')=='tokenhub_hy_image':
         key=os.environ.get('NATIVE3D_HY_IMAGE_API_KEY') or os.environ.get('HUNYUAN3D_API_KEY')
         if not key and cfg.get('creator_resources',{}).get('enabled'):
-            from native3d.creator_resources import configured_accounts
+            from native3d.creator.resources import configured_accounts
             key=configured_accounts(cfg)[0]['key']
         if not key:raise ValueError('Set NATIVE3D_HY_IMAGE_API_KEY or HUNYUAN3D_API_KEY for TokenHub images')
         return key
@@ -50,9 +50,9 @@ def wire_asset_llm_subagent(
     output_dir: Path,
 ) -> AssetSubagent | None:
     as_cfg = cfg.get("asset_subagent") or {}
-    mode = str(as_cfg.get("mode") or service.default_mode or "fixture")
+    mode = str(as_cfg.get("mode") or service.default_mode or "llm")
     if mode != "llm":
-        return None
+        raise ValueError(f"Unsupported asset mode: {mode}")
     if as_cfg.get('joint_quality_front') and not cfg.get('front_yaw_picker',{}).get('enabled',True):
         raise ValueError('joint_quality_front requires the semantic front picker')
 
@@ -222,11 +222,11 @@ def wire_asset_llm_subagent(
     )
     if (cfg.get('creator_resources',{}).get('enabled') and image_client is not None
             and (cfg.get('mathes') or getattr(image_client,'provider',None)=='tokenhub_hy_image')):
-        from native3d.creator_provider_pool import PooledImageClient
+        from native3d.creator.generation.provider_pool import PooledImageClient
         image_client=PooledImageClient(image_client,cfg)
     resources=cfg.get('creator_resources',{})
     slots=resources.get('inference_slots',1)
-    from native3d.creator_stage_queues import enabled as stage_queues_enabled
+    from native3d.creator.queues import enabled as stage_queues_enabled
     unbounded=slots is None and stage_queues_enabled(cfg)
     if not cfg.get('mathes') and not unbounded and (isinstance(slots,bool) or not isinstance(slots,int) or not 1<=slots<=32):
         raise ValueError('Creator inference_slots must be between 1 and 32')
@@ -307,5 +307,4 @@ def wire_asset_llm_subagent(
     service.attach_llm_runner(sub.run_job)
     service.trusted_canonical_receipts=sub.config.fused_review_rendering
     service.default_mode = "llm"
-    service.worker.default_mode = "llm"
     return sub

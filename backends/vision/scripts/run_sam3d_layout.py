@@ -24,7 +24,7 @@ def run(request,out):
     from PIL import Image,ImageDraw
     from pipeline import paths
     from pipeline.sam3d_stage1_runtime import load_stage1
-    from native3d.geometry_evidence import normalize_pose
+    from native3d.verifier.geometry.evidence import normalize_pose
     report={'agent_calls':0,'jobs':[]}
     import_start=time.perf_counter()
     pipe,timing=load_stage1(paths.WEIGHTS/'sam3d_stage1',paths.THIRD_PARTY/'sam3d-stage1')
@@ -70,7 +70,7 @@ def run(request,out):
                 if 0<=x<w and 0<=y<h:draw.point((float(x),float(y)),fill=(255,60,30))
             preview_path=dest/f'node_{i:02d}_overlay.png';preview.save(preview_path)
             total=np.asarray(pose['object_to_relative'])
-            from native3d.geometry_evidence import yaw_from_front
+            from native3d.verifier.geometry.evidence import yaw_from_front
             axis_yaws={axis:(None if (angle:=yaw_from_front(total[:3,j])) is None else round(angle,3))
                        for j,axis in enumerate(('x','y','z'))}
             result={'instance_id':node['instance_id'],**pose,'axis_yaws_deg':axis_yaws,'raw_pose_ref':str(evidence),

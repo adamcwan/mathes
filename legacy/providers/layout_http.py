@@ -144,7 +144,7 @@ class LayoutHttpPerceptionProvider(PerceptionProvider):
                         "canonical_origin_delta": cod.get("dxyz"),
                         "canonical_origin_status": cod.get("estimation_status"),
                         "canonical_origin_confidence": cod.get("confidence"),
-                        "center_dxyz": center,  # debug only
+                        "center_dxyz": center,
                         "size_wdh": size,
                         "min_xyz": bb.get("min_xyz"),
                         "max_xyz": bb.get("max_xyz"),

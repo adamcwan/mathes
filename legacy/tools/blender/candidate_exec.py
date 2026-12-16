@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from native3d.creator_local import managed_run
+from native3d.creator.local import managed_run
 import tempfile
 import time
 from pathlib import Path

@@ -8,12 +8,13 @@ import time
 import uuid
 from copy import deepcopy
 from pathlib import Path
-from . import cameras, memory
-from .blender import BlenderEngine
-from .storage import RunPaths, digest, locked, read, write
-from .scene_contract import compact_manifest, validate_bindings, asset_facts
-from .issue_protocol import compact_graph,snapshot_identity,issue_card
-from .shared_snapshots import decorate_verify
+from native3d.modeling import cameras
+from native3d.advisor import memory
+from native3d.modeling.blender import BlenderEngine
+from native3d.runtime.storage import RunPaths, digest, locked, read, write
+from native3d.modeling.scene_contract import compact_manifest, validate_bindings, asset_facts
+from native3d.verifier.reporting.issue_protocol import compact_graph,snapshot_identity,issue_card
+from native3d.modeling.shared_snapshots import decorate_verify
 
 
 class SceneService:
@@ -27,18 +28,18 @@ class SceneService:
 
     def get_runtime_status(self):
         if self.runtime is None:
-            from .verifier_runtime import effective_verifier
+            from native3d.verifier.runtime import effective_verifier
             return {'ok':True,'managed':False,'consistent':None,
                     'effective_verifier':effective_verifier(getattr(self.specialists,'config',{})),
                     'action':'Use the managed startup entry for configuration/code consistency checks.'}
         return {'ok':True,**self.runtime.status(self.specialists.config)}
 
     def fit_camera(self,run_id,scene_path,perception_ref=None,reference_image=None,mode=None,anchors=None,evidence_overrides=None):
-        from .scene_fitting import fit
+        from native3d.modeling.fitting.scene_fitting import fit
         return fit(self,run_id,scene_path,perception_ref,reference_image,mode,anchors,evidence_overrides,operation='camera')
 
     def fit_lighting(self,run_id,scene_path,perception_ref=None,reference_image=None,mode=None,evidence_overrides=None):
-        from .scene_fitting import fit
+        from native3d.modeling.fitting.scene_fitting import fit
         return fit(self,run_id,scene_path,perception_ref,reference_image,mode,None,evidence_overrides,operation='lighting')
 
     def paths(self, run_id):
@@ -48,10 +49,10 @@ class SceneService:
     def _load(self,p):
         s=read(p.state)
         if s is None: raise ValueError('Run not initialized')
-        from .release_contract import RELEASE_ID
+        from native3d.runtime.profiles import RELEASE_ID
         if getattr(self.specialists,'config',{}).get('require_release_match') and s.get('release_id')!=RELEASE_ID:
             raise ValueError('E_RUN_RELEASE_MISMATCH: resume this run through its retained legacy entry; do not rewrite its history')
-        from .assisted_profile import enabled
+        from native3d.runtime.profiles import enabled
         if enabled(self)!=(s.get('harness_protocol')=='native_assisted_build_v1'):
             raise ValueError('E_RUN_PROFILE_MISMATCH: resume this run with its original profile')
         # Recover a crash between atomic state commit and working-scene refresh.
@@ -59,20 +60,20 @@ class SceneService:
         if pending:
             shutil.copyfile(p.checkpoint(s['version']),p.scene)
             (p.root/'state/pending.json').unlink()
-        from .compact_policy import enabled as compact_enabled, migrate as compact_migrate
+        from native3d.verifier.compact_policy import enabled as compact_enabled, migrate as compact_migrate
         if compact_enabled(getattr(self.specialists, 'config', {}).get('verification', {})):
             s.setdefault('compact_verifier', compact_migrate(s))
             return s
-        from .repair_packets import activate
+        from native3d.advisor.recommendation.packets import activate
         activate(s,getattr(self.specialists,'config',{}))
-        from .repair_packets import enabled as packets_enabled,seed_history
+        from native3d.advisor.recommendation.packets import enabled as packets_enabled,seed_history
         if packets_enabled(s):seed_history(p.root,s)
         return s
 
     def _save(self,p,s):
-        from .release_contract import RELEASE_ID
-        from .shared_snapshots import enabled
-        from .storage import write_if_changed
+        from native3d.runtime.profiles import RELEASE_ID
+        from native3d.modeling.shared_snapshots import enabled
+        from native3d.runtime.storage import write_if_changed
         persist=write_if_changed if enabled(getattr(self.specialists,'config',{})) else write
         s.setdefault('release_id',RELEASE_ID)
         if 'asset_bindings' in s:
@@ -86,7 +87,7 @@ class SceneService:
             s['external_change']=True; s['latest_full_verified']=None; s['latest_verified']=None
             self._save(p,s)
             raise ValueError('E_EXTERNAL_CHANGE: call sync_scene to inspect and import external changes')
-        from .shared_snapshots import current
+        from native3d.modeling.shared_snapshots import current
         session=current()
         if session:
             session.validate(p.checkpoint(s['version']),s['scene_sha256'],s['version'])
@@ -120,8 +121,8 @@ class SceneService:
     def _card(self,p,s,**extra):
         # Mutations return receipts, not another injection of both full memories.
         # get_context explicitly overrides this projection when history is needed.
-        from .repair_packets import activate
-        from .construction_policy import construction_policy
+        from native3d.advisor.recommendation.packets import activate
+        from native3d.modeling.construction import construction_policy
         activate(s,getattr(self.specialists,'config',{}))
         c=memory.context(s,basic=self.memory_mode=='basic')
         review_count=len(c.get('review_issues',[]))
@@ -140,7 +141,7 @@ class SceneService:
                 'context':c,**extra}
 
     def _asset_batches(self):
-        from .asset_batches import AssetBatches
+        from native3d.creator.batch import AssetBatches
         return AssetBatches(self)
 
     def _batch_card(self,run_id,result):
@@ -176,7 +177,7 @@ class SceneService:
                 if raw and Path(raw).is_file():
                     a=p.artifact(raw,evidence_version,kind);state['artifacts'][a['artifact_id']]=a;artifacts.append(a)
             if result.get('plan_id'):
-                from .build_plans import BuildPlans
+                from native3d.modeling.build_plans import BuildPlans
                 plan=read(BuildPlans(self).path(p,result['plan_id']),{})
                 planned={place['instance_id'] for u in plan.get('resolved_units',[]) if u['route']!='procedural' for place in u['placements']}
                 present={o.get('instance_id') for o in state['manifest']['objects'].values() if o.get('creator_job_id')}
@@ -186,7 +187,7 @@ class SceneService:
             return self._card(p,state,batch=result,artifacts=artifacts)
 
     def set_build_plan(self,run_id,graph_version,idempotency_key,plan=None,plan_path=None):
-        from .build_plans import BuildPlans
+        from native3d.modeling.build_plans import BuildPlans
         if (plan is None)==(plan_path is None):raise ValueError('Provide plan OR plan_path')
         if plan_path:
             source=Path(plan_path).resolve();source.relative_to(self.paths(run_id).root);plan=read(source)
@@ -195,7 +196,7 @@ class SceneService:
         with locked(p.lock):return self._card(p,self._load(p),build_plan=record)
 
     def create_asset_batch(self,run_id,items=None,idempotency_key='',deadline_seconds=5400,plan_id=None):
-        from .reference import prewarm_latest_graph
+        from native3d.perception.reference import prewarm_latest_graph
         prewarm_latest_graph(self,run_id)
         if self.specialists is None:raise RuntimeError('Creator backend not configured')
         result=self._asset_batches().create(run_id,items,idempotency_key,deadline_seconds,plan_id=plan_id)
@@ -211,26 +212,26 @@ class SceneService:
         return self._batch_card(run_id,self._asset_batches().get(run_id,batch_id,include_previews,wait_seconds))
 
     def await_asset_batch(self,run_id,batch_id,timeout_seconds=600,include_previews=True,post_checks=None,render_view=None):
-        from .reference import prewarm_latest_graph
+        from native3d.perception.reference import prewarm_latest_graph
         prewarm_latest_graph(self,run_id)
-        from .assisted_profile import enabled
+        from native3d.runtime.profiles import enabled
         assisted=enabled(self)
         if assisted and (post_checks or render_view):raise ValueError('E_PACKAGE_ONLY: render/check your native scene; asset pickup never edits it')
-        from .observations import SceneObservations
+        from native3d.modeling.observations import SceneObservations
         SceneObservations.validate(post_checks,render_view)
         result=self._asset_batches().await_result(run_id,batch_id,timeout_seconds,include_previews)
-        from .waiting import check_cancelled
+        from native3d.runtime.execution import check_cancelled
         check_cancelled()
         record=read(self._asset_batches().folder(run_id,batch_id)/'batch.json')
         if record.get('plan_id') and record.get('auto_import') and not assisted:
-            from .build_plans import BuildPlans
+            from native3d.modeling.build_plans import BuildPlans
             result=BuildPlans(self).auto_import(run_id,batch_id,result)
         if assisted:
             if record.get('scheduling_protocol')=='stage_queues_v1':
-                from .creator_batch_publication import attach_package
+                from native3d.creator.publication import attach_package
                 result=attach_package(self._asset_batches().folder(run_id,batch_id),result)
             else:
-                from .asset_package import deliver_batch
+                from native3d.creator.package import deliver_batch
                 result=deliver_batch(self,run_id,result)
             if getattr(self.specialists,'config',{}).get('decomposition',{}).get('enabled') and result.get('asset_package'):
                 result['asset_package']['fine_grained']='Review deliveries. Prioritize editable contents. Refine localized defects first or rebuild procedurally if preferable. Follow references/decomposition.md for optional asynchronous decompose_asset_batch. Keep building on any failure.'
@@ -250,15 +251,15 @@ class SceneService:
         return card
 
     def resume_scene_observation(self,run_id,observation_id,retry_failed=False):
-        from .observations import SceneObservations
+        from native3d.modeling.observations import SceneObservations
         return SceneObservations(self).resume(run_id,observation_id,retry_failed)
 
     def decompose_asset_batch(self,run_id,source_batch_id,items,idempotency_key):
-        from .creator_decomposition.jobs import submit
+        from native3d.creator.decomposition.jobs import submit
         return submit(self,run_id,source_batch_id,items,idempotency_key)
 
     def get_decomposition_batch(self,run_id,decomposition_id):
-        from .creator_decomposition.jobs import get
+        from native3d.creator.decomposition.jobs import get
         return get(self,run_id,decomposition_id)
 
     def review_asset_batch(self,run_id,batch_id,decisions):
@@ -267,7 +268,7 @@ class SceneService:
         card['ok']=all(d['ok'] for d in result['decisions']);return card
 
     def _commit(self,p,s,candidate,manifest,kind,intent,issues,key,signature,extra=None):
-        from .waiting import check_cancelled
+        from native3d.runtime.execution import check_cancelled
         check_cancelled()  # Last cancellation boundary before atomic scene publication.
         before=s['version']; after=before+1
         diff=memory.scene_diff(s['manifest'],manifest)
@@ -275,7 +276,7 @@ class SceneService:
         if cp.exists():
             # Only an orphan left before a state commit may occupy this next number.
             cp.rename(cp.with_name(cp.name+'.orphan.'+uuid.uuid4().hex))
-        from .shared_snapshots import current
+        from native3d.modeling.shared_snapshots import current
         session=current();shared=session is not None and kind=='external_snapshot'
         if shared:
             candidate=Path(candidate).resolve()
@@ -324,7 +325,7 @@ class SceneService:
                  'creator_quality':cfg.get('verifier_gates',{}).get('delivery_policy','legacy'),
                  'perception':cfg.get('perception',{}).get('execution','legacy'),
                  'verification':cfg.get('verification',{}).get('mode','legacy')}
-        from .asset_batches import configured_job_budget
+        from native3d.creator.batch import configured_job_budget
         if cfg.get('decomposition',{}).get('enabled'):
             profile['fine_grained']={'max_assets':cfg['decomposition']['max_assets'],
                 'instructions':'Review delivered assemblies first. Choose direct split, refine then split, procedural rebuild or keep. Follow references/decomposition.md. Submit eligible items via decompose_asset_batch once. Never wait for parts. Continue with the last usable placement on failure.'}
@@ -336,14 +337,14 @@ class SceneService:
                            verification_deadline_seconds=cfg.get('verification',{}).get('deadline_seconds',60),
                            perception_deadline_seconds=cfg.get('perception',{}).get('vlm_deadline_seconds',180),
                            perception_review_timeout_seconds=cfg.get('perception',{}).get('review_timeout_seconds',30))
-        from .creator_stage_queues import enabled as stage_queues_enabled
+        from native3d.creator.queues import enabled as stage_queues_enabled
         scheduling=cfg.get('creator_batch',{}).get('scheduling_protocol','whole_asset_v1')
         if stage_queues_enabled(cfg):
             profile.update(creator_parallelism_scope='per_generation_stage',
                            creator_stage_slots={k:cfg['creator_batch'][k+'_stage_slots'] for k in ('image','mesh')},
                            creator_review_parallelism=None,creator_publication='after_batch_review')
             if cfg.get('mathes'):
-                from .capacity import summary
+                from native3d.runtime.capacity import summary
                 profile.update(creator_parallelism=summary(cfg)['mesh']['effective'],
                                creator_review_parallelism=cfg['creator_resources']['inference_slots'])
         p=self.paths(run_id); p.ensure()
@@ -370,16 +371,16 @@ class SceneService:
                'versions':{'0':{'parent':None,'sha256':digest(cp),'manifest':manifest,'kind':'initialize'}},
                'events':[],'issues':{},'reports':[],'artifacts':{},'requests':{},
                'latest_verified':None,'latest_full_verified':None}
-            from .repair_experience import initial
+            from native3d.advisor.experience.history import initial
             s['run_id']=run_id
             s['repair_experience']=initial(cfg.get('verification',{}).get('repair_experience',{}).get('mode','off'))
-            from .repair_priority import initial as priority_initial
+            from native3d.advisor.recommendation.priority import initial as priority_initial
             s['repair_priority']=priority_initial(cfg.get('verification',{}).get('repair_priority',{}))
             for path,kind in [(cp,'checkpoint')]+([(reference,'reference_image')] if reference else []):
                 a=p.artifact(path,0,kind);s['artifacts'][a['artifact_id']]=a
             self._save(p,s)
             if cfg.get('verification',{}).get('reference_prewarm') and reference and isinstance(self.engine,BlenderEngine):
-                from .reference import prewarm_reference
+                from native3d.perception.reference import prewarm_reference
                 prewarm_reference(p.root,str(reference),cfg)
             return self._card(p,s,resumed=False,goal=s.get('goal',''),reference_image=s.get('reference_image'),artifacts=list(s['artifacts'].values()),execution_profile=profile)
 
@@ -388,7 +389,7 @@ class SceneService:
         p=self.paths(run_id)
         with locked(p.lock):
             s=self._load(p);self._check_scene(p,s)
-            from .external_scene import freshness
+            from native3d.modeling.external_scene import freshness
             if not freshness(s):
                 s.update(latest_verified=None,latest_full_verified=None)
                 self._save(p,s)
@@ -398,12 +399,12 @@ class SceneService:
                     if set(issue_ids).intersection([row['issue_id'],*row.get('aliases',[])]):selected.update(row.get('objects',[]))
                 targets=sorted(selected) or ['__no_matching_asset__']
             c=memory.context(s,targets,issue_ids,limit=None if all_issues else recommendation_limit,basic=self.memory_mode=='basic')
-            from .repair_experience import recommendations as solution_recommendations
+            from native3d.advisor.experience.history import recommendations as solution_recommendations
             if getattr(self.specialists,'config',{}).get('verification',{}).get('repair_experience',{}).get('mode','off')!='off':
                 c['recommendations']=solution_recommendations(s,c.get('recommendations',[]))
             objects=s['manifest']['objects']
             model_manifest=compact_manifest(s['manifest'],s.get('asset_bindings'),targets)
-            from .verification_scope import suggest
+            from native3d.verifier.scope import suggest
             scope_suggestion=suggest(s)
             memory.materialize(p,s)
             result=self._card(p,s,context=c,goal=s['goal'],reference_image=s['reference_image'],verification_scope=scope_suggestion,
@@ -428,7 +429,7 @@ class SceneService:
         if (graph is None)==(graph_path is None):raise ValueError('Provide graph OR graph_path')
         if graph_path:
             path=Path(graph_path).resolve();path.relative_to(self.paths(run_id).root);graph=read(path)
-        from .perception_contract import InventoryItem,Relation,CountConstraint
+        from native3d.perception.contracts import InventoryItem,Relation,CountConstraint
         inventory=[InventoryItem.model_validate(x).model_dump(mode='json') for x in graph.get('inventory',[])]
         ids={x['instance_id'] for x in inventory}
         if not ids or len(ids)!=len(inventory):raise ValueError('Graph needs unique inventoried instances')
@@ -448,7 +449,7 @@ class SceneService:
             s=self._load(p);self._check_scene(p,s)
             rev=s.get('graph_version',0)+1
             record={**{k:v for k,v in graph.items() if k!='layout_review'},'inventory':inventory,'relations':relations,'count_constraints':counts,'graph_version':rev,'source':source,'host_notes':notes}
-            from .layout_preview import layout_preview
+            from native3d.perception.review.preview import layout_preview
             try:preview=layout_preview(record,p.root/'state'/f'target_graph_v{rev:04d}_review')
             except Exception as exc:preview={'status':'unavailable','reason':str(exc),'image_paths':[]}
             record['layout_review']=preview
@@ -493,7 +494,7 @@ for row in rows:
             return self._commit(p,s,candidate,manifest,'register_assets','Register host-reviewed logical asset membership',[],idempotency_key,sig)
 
     def calibrate_camera(self,run_id,target_version,anchors=None,max_evaluations=80):
-        from .calibration import calibrate
+        from native3d.modeling.fitting.calibration import calibrate
         p=self.paths(run_id)
         with locked(p.lock):
             s=self._load(p);self._check_scene(p,s);self._version(s,target_version)
@@ -512,7 +513,7 @@ for row in rows:
             self._save(p,s);return self._card(p,s,ok=result['status']=='ready',result=result,artifacts=artifacts)
 
     def accept_camera(self,run_id,calibration_id,based_on_version,idempotency_key,reason):
-        from .calibration import camera_code
+        from native3d.modeling.fitting.calibration import camera_code
         p=self.paths(run_id)
         with locked(p.lock):
             s=self._load(p);candidate=s.get('camera_candidates',{}).get(calibration_id)
@@ -536,7 +537,7 @@ for row in rows:
         return result
 
     def execute_code(self,run_id,code=None,intent='',based_on_version=None,idempotency_key='',addresses_issue_ids=None,timeout_seconds=300,code_path=None,bindings_path=None,post_checks=None,render_view=None):
-        from .observations import SceneObservations
+        from native3d.modeling.observations import SceneObservations
         SceneObservations.validate(post_checks,render_view)
         result=self._execute_transaction(run_id,code,intent,based_on_version,idempotency_key,addresses_issue_ids,
                                          timeout_seconds,code_path,bindings_path,post_checks,render_view)
@@ -574,7 +575,7 @@ for row in rows:
                 manifest=self.engine.execute(p.checkpoint(s['version']),candidate,code,timeout_seconds)
                 plan_id=s.get('build_plan_id')
                 if plan_id:
-                    from .build_plans import BuildPlans
+                    from native3d.modeling.build_plans import BuildPlans
                     plan=read(BuildPlans(self).path(p,plan_id));owned={iid for iid,unit in plan['owners'].items()
                         if next(u for u in plan['resolved_units'] if u['id']==unit)['route'] in ('creator','reuse')}
                     for name,obj in manifest['objects'].items():
@@ -629,22 +630,22 @@ for row in rows:
             # Before gateways, scene ingest/copies, renders, GPU work or LLM calls.
             self.runtime.assert_current(getattr(self.specialists,'config',{}))
         if resume_review_of:
-            from .repair_packets import resume_review
+            from native3d.advisor.recommendation.packets import resume_review
             return resume_review(self,run_id,resume_review_of)
         endpoint_start=time.monotonic();endpoint_epoch=time.time()
         config=getattr(self.specialists,'config',{})
         selector=route=None
         if config.get('expert_chains',{}).get('verifier',{}).get('enabled'):
-            from . import verifier_routes
+            from native3d.verifier import routing as verifier_routes
             selector=verifier_routes.begin(self.paths(run_id).root,config,checks)
         if config.get('verification',{}).get('mode')=='api_fixed' and not selector:
-            from .deployment import check_verifier_endpoint
+            from native3d.runtime.deployment import check_verifier_endpoint
             # Preflight before file freezing, geometry preparation and renders.
             check_verifier_endpoint(config)
-        from .assisted_profile import enabled
+        from native3d.runtime.profiles import enabled
         assisted=enabled(self)
         if assisted:
-            from .external_scene import ingest
+            from native3d.modeling.external_scene import ingest
             if asset_bindings is None and asset_bindings_path is None:
                 target_version=ingest(self,run_id,scene_path,perception_ref,target_overrides_path,addresses_issue_ids)
             else:target_version=ingest(self,run_id,scene_path,perception_ref,target_overrides_path,addresses_issue_ids,asset_bindings,asset_bindings_path)
@@ -666,7 +667,7 @@ for row in rows:
                     checks=list(verifier_routes.FULL)
                     detail['requires_history']=True
             if 'visual' in checks:
-                from .deployment import check_verifier_endpoint
+                from native3d.runtime.deployment import check_verifier_endpoint
                 check_verifier_endpoint(config)
         elif checks is not None and (not checks or set(checks)-{'geometry3d','physics','visual','semantic'}):raise ValueError('Invalid requested checks')
         requests=cameras.validate_requests(views,max_views)
@@ -699,13 +700,13 @@ for row in rows:
                     raise ValueError('Submit repair history with full verification only')
             diagnostic=bool(route and route['resolved']['diagnostic'])
             if compare_version is None and not diagnostic:
-                from .visual_history import select_baseline
+                from native3d.verifier.visual.delivery import select_baseline
                 compare_version=select_baseline(s['reports'],ancestors)
             manifest={**manifest,'logical_assets':asset_facts(manifest,s.get('asset_bindings',[]))}
             resolved=[cameras.resolve(v,manifest) for v in requests]
             vid='V'+uuid.uuid4().hex
             folder=p.root/'verifications'/vid;folder.mkdir(parents=True)
-            from .shared_snapshots import current
+            from native3d.modeling.shared_snapshots import current
             snapshot_session=current();snapshot_refs={}
             if snapshot_session:
                 target=p.checkpoint(version)
@@ -757,35 +758,35 @@ for row in rows:
                 # user-visible deadline, not just the model subprocess.
                 budget=float(self.specialists.config['verification'].get('deadline_seconds',60))
                 task['execution_deadline_epoch']=endpoint_epoch+max(1,budget-6)
-                from .compact_policy import enabled as compact_enabled
+                from native3d.verifier.compact_policy import enabled as compact_enabled
                 if diagnostic:
                     task.update(checks=route['resolved']['modules'],verifier_history=[])
                 elif compact_enabled(self.specialists.config["verification"]):
-                    from .compact_service import configure_task
+                    from native3d.verifier.compact_service import configure_task
                     configure_task(task, s, repair_attempts, self.specialists.config['verification'])
                     if revision_gate_request is not None:
                         task["revision_gate_request"] = deepcopy(revision_gate_request)
                 else:
                     goal_cfg=self.specialists.config['verification'].get('repair_goals',{})
                     if goal_cfg.get('enabled'):
-                        from .repair_goals import install
+                        from native3d.advisor.recommendation.goals import install
                         install(s,read(Path(goal_cfg['initial_index'])))
-                    from .repair_experience import prepare
-                    from .repair_packets import submit_methods
+                    from native3d.advisor.experience.history import prepare
+                    from native3d.advisor.recommendation.packets import submit_methods
                     if self.specialists.config['verification'].get('validation_plumbing',{}).get('enabled'):
                         s['validation_plumbing']={'protocol':'verification_evidence_v1','enabled':True}
                     if repair_attempts is not None:submit_methods(p.root,s,repair_attempts)
-                    from .recommendation_closure import register_dispositions
+                    from native3d.advisor.recommendation.closure import register_dispositions
                     task['recommendation_handoff']=register_dispositions(s,recommendation_dispositions)
                     if s.get('repair_submission_warnings'):task['repair_annotation_warnings']=s['repair_submission_warnings']
                     try:task['repair_context']=prepare(p.root,s,targets) if self.specialists.config['verification'].get('repair_experience',{}).get('mode','off')!='off' else None
                     except Exception as exc:task['repair_context_error']=str(exc)[:240]
-                    from .single_issue_eval import focus_attempt
+                    from native3d.verifier.ranking.single_issue_eval import focus_attempt
                     task['repair_context']=focus_attempt(task.get('repair_context'),s)
-                    from .repair_packets import register,review_hints,method_hints
+                    from native3d.advisor.recommendation.packets import register,review_hints,method_hints
                     if (task.get('repair_context') or {}).get('protocol')=='explicit_repair_v2':
                         register(p.root,s,task['repair_context'])
-                        from .single_issue_eval import active as single_active
+                        from native3d.verifier.ranking.single_issue_eval import active as single_active
                         if not single_active(s):
                             task['repair_context']['recent_attempts']=review_hints(s)
                             task['repair_context']['method_scores']=method_hints(s)
@@ -794,7 +795,7 @@ for row in rows:
         if snapshot_session:snapshot_session.preparation_seconds=start-endpoint_start
         try:
             if self.specialists is None:raise RuntimeError('Verifier backend not configured')
-            from .fair_review import enabled as fair_enabled, context as fair_context
+            from native3d.verifier.ranking.fair_review import enabled as fair_enabled, context as fair_context
             if fair_enabled(getattr(self.specialists,'config',{}).get('verification',{})):
                 task['fair_review_context']=fair_context(s)
                 task['repair_goal_context']=task['fair_review_context'].get('goal_context',{})
@@ -820,11 +821,11 @@ for row in rows:
                         scene_sha256=snapshot_refs['target']['sha256'],snapshot_id=snapshot_refs['target']['snapshot_id'])
         if runtime_receipt.get('consistent_at_completion') is False:
             report.setdefault('limitations',[]).append('Runtime configuration/source changed during verification; result retained with startup identity, but code consistency is unconfirmed. Reconnect before new verification.')
-        from .compact_policy import enabled as compact_enabled
+        from native3d.verifier.compact_policy import enabled as compact_enabled
         if diagnostic:
             return verifier_routes.commit(self,p,report,task,folder)
         if compact_enabled(config.get('verification', {})):
-            from .compact_service import commit as commit_compact
+            from native3d.verifier.compact_service import commit as commit_compact
             return commit_compact(self, p, report, task, folder)
         with locked(p.lock):
             s=self._load(p)
@@ -835,7 +836,7 @@ for row in rows:
             report['current_version']=s['version']
             report['stale']=s['version']!=version or s.get('external_change',False)
             if assisted:
-                from .external_scene import freshness
+                from native3d.modeling.external_scene import freshness
                 report['external_scene_sha256']=task['external_scene']['sha256']
                 try:report['current_scene_sha256']=digest(Path(task['external_scene']['path']))
                 except OSError:report['current_scene_sha256']=None
@@ -862,13 +863,13 @@ for row in rows:
             if getattr(self.specialists,'config',{}).get('verification',{}).get('mode')=='api_fixed':
                 s['recommendation_policy']=getattr(self.specialists,'config',{}).get('recommendation_policy','native_v2')
             if not report['stale']:
-                from .repair_goals import apply as apply_goals
+                from native3d.advisor.recommendation.goals import apply as apply_goals
                 gx=report.get('repair_experience',{})
                 apply_goals(s,report,gx.get('goal_candidates',[]),gx.get('goal_assignments',[]))
                 memory.apply_report(s,report)
             # Optional learning follows validated core verification and cannot
             # affect issue closure, recommendation scores, or trigger inference.
-            from .repair_experience import commit as commit_experience,recommendations as solution_recommendations
+            from native3d.advisor.experience.history import commit as commit_experience,recommendations as solution_recommendations
             learning_start=time.monotonic()
             try:experience_status=commit_experience(s,report,task.get('repair_context'))
             except Exception as exc:experience_status={'status':'unavailable','reason':str(exc)[:240]}
@@ -886,11 +887,11 @@ for row in rows:
             if (priority_config.get('mode')=='api_fixed' and self.memory_mode=='dual'
                 and s.get('recommendation_policy')=='native_v2'
                 and priority_config.get('repair_priority',{}).get('mode')=='shadow'):
-                from .repair_priority import record as record_priority
+                from native3d.advisor.recommendation.priority import record as record_priority
                 try:priority_status=record_priority(p.root,s,report)
                 except Exception as exc:priority_status={'status':'unavailable','reason':str(exc)[:240],'applied':False}
                 if priority_status:report['repair_priority_shadow']=priority_status
-            from .single_issue_eval import active as single_active, advice as selected_advice
+            from native3d.verifier.ranking.single_issue_eval import active as single_active, advice as selected_advice
             if single_active(s) and not report['stale'] and not getattr(self.specialists,'config',{}).get('verification',{}).get('single_issue_eval',{}).get('reactive_baseline'):
                 advice_report={**report,'_advice_deadline_epoch':task.get('execution_deadline_epoch')}
                 selected=memory.context(s,limit=1)['recommendations']
@@ -941,9 +942,9 @@ for row in rows:
             return card
 
     def finish(self,run_id,summary,scene_path=None):
-        from .assisted_profile import enabled
+        from native3d.runtime.profiles import enabled
         if enabled(self):
-            from .external_scene import export_scene
+            from native3d.modeling.external_scene import export_scene
             return export_scene(self,run_id,summary,scene_path)
         p=self.paths(run_id)
         with locked(p.lock):
@@ -974,7 +975,7 @@ for row in rows:
         try:result=self.specialists.perceive(task,folder)
         except Exception as exc:result={'status':'failed','summary':str(exc)}
         if result.get('status') in ('completed','partial'):
-            from .layout_preview import layout_preview
+            from native3d.perception.review.preview import layout_preview
             try:result['layout_review']=layout_preview(result,folder)
             except Exception as exc:result['layout_review']={'status':'unavailable','reason':str(exc),'image_paths':[]}
         write(folder/'report.json',result)

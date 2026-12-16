@@ -8,7 +8,7 @@ import math
 import mimetypes
 import shutil
 import subprocess
-from native3d.creator_local import managed_run
+from native3d.creator.local import managed_run
 from contextlib import nullcontext
 import tempfile
 from dataclasses import dataclass, field
@@ -508,7 +508,7 @@ class FrontYawPicker:
             for _attempt in range(1 if capture_manifest else 2):
                 with guard():
                     if capture_manifest:
-                        from native3d.creator_pose_inspection import apply_with_inspection
+                        from native3d.creator.generation.normalization import apply_with_inspection
                         exec_res=apply_with_inspection(self.blender_command,blend_path,out_dir,code,
                             timeout_seconds=self.config.timeout_seconds)
                     else:

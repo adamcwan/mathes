@@ -10,8 +10,8 @@ from pathlib import Path
 from PIL import Image
 import requests
 
-from ..execution_limits import remaining_timeout
-from ..storage import read, write
+from native3d.runtime.execution import remaining_timeout
+from native3d.runtime.storage import read, write
 
 
 class ImageAPI:

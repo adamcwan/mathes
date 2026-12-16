@@ -91,14 +91,14 @@ class AssetVerifier:
     @property
     def system_prompt(self):
         if self.config.delivery_policy == 'binary_v1':
-            from native3d.creator_delivery import SYSTEM
+            from native3d.creator.review.delivery import SYSTEM
             return SYSTEM.replace('below2.5/5',f'below{self.config.reject_reference_below:g}/5').replace('below3/5',f'below{self.config.reject_identity_below:g}/5')
         return VERIFIER_SYSTEM
 
     def verdict_tool_schema(self):
         tool=ASSET_VERIFIER_TOOL_SCHEMAS[0]
         if self.config.delivery_policy == 'binary_v1':
-            from native3d.creator_delivery import tool_schema
+            from native3d.creator.review.delivery import tool_schema
             return tool_schema(tool)
         return tool
 
@@ -156,7 +156,7 @@ class AssetVerifier:
 
     def report_from_decision(self,job,decision,*,round_index=0):
         if self.config.review_mode=='quick_three_v1' and isinstance(decision.arguments,dict) and decision.arguments.get('review_protocol')=='quick_three_v1':
-            from native3d.creator_quick_review import report
+            from native3d.creator.review.quick import report
             result=report(decision.arguments)
             if self.log_dir is not None:
                 safe=''.join(c if c.isalnum() or c in '-_' else '_' for c in str(job.asset_id))
@@ -223,7 +223,7 @@ class AssetVerifier:
 
         report.delivery_decision = 'keep' if report.verdict == 'pass' else 'reject' if report.verdict == 'fail' else 'review'
         if self.config.delivery_policy == 'binary_v1':
-            from native3d.creator_delivery import classify
+            from native3d.creator.review.delivery import classify
             outcome=classify(dict(decision.arguments) if decision.tool=='submit_asset_verdict' else {},
                 confidence_min=self.config.confidence_min,
                 reference_min=self.config.reject_reference_below,identity_min=self.config.reject_identity_below)

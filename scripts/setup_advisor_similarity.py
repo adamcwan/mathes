@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from native3d.advisor_similarity import FILES, MODEL, MODEL_DIR, REVISION, _MiniLM
+from native3d.advisor.similarity import FILES, MODEL, MODEL_DIR, REVISION, _MiniLM
 
 
 def main():

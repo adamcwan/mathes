@@ -359,7 +359,6 @@ class SubmitAssetRequest(BaseModel):
     budget: AssetBudget = Field(default_factory=AssetBudget)
     provider: str = "auto"
     priority: int = 0
-    seed_procedural_code: str | None = None
 
 
 class ReviseAssetRequest(BaseModel):
@@ -405,8 +404,7 @@ class AssetJob(BaseModel):
     resolved_required_parts: list[str] = Field(default_factory=list)
     verifier_reports: list[VisualVerificationReport] = Field(default_factory=list)
     latest_verifier_feedback: str = ""
-    mode: Literal["fixture", "llm"] = "fixture"
-    seed_procedural_code: str | None = None
+    mode: Literal["llm"] = "llm"
     error_code: str | None = None
     error_message: str | None = None
     created_at: str = Field(default_factory=utc_now)
@@ -485,7 +483,7 @@ class AssetJob(BaseModel):
         if self.status == "PUBLISHED":
             return ["status", "import"]
         if self.status == "FAILED_RETRYABLE":
-            from native3d.local_mesh_runtime import LOCAL_MESH_ERRORS
+            from native3d.creator.generation.local_mesh import LOCAL_MESH_ERRORS
             if self.error_code in LOCAL_MESH_ERRORS:
                 return ['status', 'resume', 'cancel']
             return ["status", "revise", "cancel"]

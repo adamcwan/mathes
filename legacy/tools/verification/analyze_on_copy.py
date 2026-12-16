@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-from native3d.creator_local import managed_run
+from native3d.creator.local import managed_run
 import tempfile
 from pathlib import Path
 from typing import Any, Literal

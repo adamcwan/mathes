@@ -18,7 +18,6 @@ import random
 from dataclasses import dataclass, field
 from typing import Any
 
-from tools.verification.contact_thresholds import ON_XY_INSET
 from state.scene_relation_vocab import (
     FACES_ALIGN_DEG,
     NEAR_MAX_GAP_M,
@@ -28,6 +27,7 @@ from state.scene_relation_vocab import (
 )
 from tools.perception.asset_tree import is_floor_cover_text
 
+ON_XY_INSET = 0.01
 LAMBDA_REL = 16.0
 LAMBDA_BOUND = 8.0  # room overflow; weaker than relations, stronger than col/init
 LAMBDA_INIT = 2.0

@@ -3,7 +3,7 @@
 import hashlib
 from pathlib import Path
 
-from .storage import digest, read
+from native3d.runtime.storage import digest, read
 
 
 def _mesh(root):
@@ -217,7 +217,7 @@ def prepare_decomposition_source(root, asset_index):
     import bpy
     from mathutils import Matrix
     from .host_decomposition import _signature
-    from .creator_decomposition.revisions import publish
+    from native3d.creator.decomposition.revisions import publish
 
     path = Path(asset_index).resolve()
     data = read(path)

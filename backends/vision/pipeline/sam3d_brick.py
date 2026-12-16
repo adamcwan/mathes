@@ -32,7 +32,7 @@ def run_layout(image, targets, geometry_path, frame, out, timeout=240, gpu_lock_
             root/'scripts/run_sam3d_layout.py',root/'pipeline/sam3d_stage1_runtime.py',
             paths.THIRD_PARTY/'sam3d-stage1/preparation.json',
             paths.WEIGHTS/'sam3d_stage1/acquisition.json',
-            root.parents[1]/'native3d/geometry_evidence.py']
+            root.parents[1]/'native3d/verifier/geometry/evidence.py']
     for path in inputs:
         if not path.is_file():raise FileNotFoundError(path)
         digest.update(hashlib.sha256(path.read_bytes()).digest())
@@ -45,7 +45,7 @@ def run_layout(image, targets, geometry_path, frame, out, timeout=240, gpu_lock_
         admission = nullcontext()
         deadline = None
         if gpu_lock_path:
-            from native3d.local_mesh_runtime import LocalGPUQueue, MeshDeadline, wait_owned_child
+            from native3d.creator.generation.local_mesh import LocalGPUQueue, MeshDeadline, wait_owned_child
             deadline = MeshDeadline(timeout)
             admission = LocalGPUQueue(gpu_lock_path).slot(deadline, 'sam3d:'+str(dest))
         with admission as lease:

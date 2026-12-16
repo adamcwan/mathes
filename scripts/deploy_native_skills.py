@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from native3d.agent_profile import perception_role
+from native3d.runtime.profiles import perception_role
 NAMES=('agentic-3d-reconstruction','native3d-perception','native3d-verifier')
 
 def main():
@@ -24,7 +24,7 @@ def main():
         parser.error('Choose a destination outside the source skill directory')
     if args.source_root is None:
         from native3d.config import config_path, load_config
-        from native3d.provision import render_skills
+        from native3d.runtime.provision import render_skills
         args.config=config_path(args.config)
         config=load_config(args.config,offline=True)
         args.source_root=render_skills(config,args.config,args.record.parent/'source')
@@ -47,8 +47,7 @@ def main():
             assert after==hashlib.sha256(path.read_bytes()).hexdigest()
             rows.append({'source':str(path),'installed':str(dest),'before_sha256':before,'after_sha256':after,
                 'deployment_type':'existing_shared_source_link' if shared else 'copied'})
-    # Preload the exact same specialist instructions. Custom test destinations
-    # remain isolated; never change the user's role during a temp deployment.
+    # Custom destinations leave the installed specialist role untouched.
     role_text,skill_hash=perception_role(args.source_root/'native3d-perception/SKILL.md')
     live_destination=args.destination.resolve()==(Path.home()/'.agents/skills').resolve()
     role_source=(args.record.parent/'generated_agents')/'native3d-perception.toml'

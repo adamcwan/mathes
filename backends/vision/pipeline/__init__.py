@@ -1,1 +1,1 @@
-"""Serial four-model perception pipeline."""
+"""Local perception models and inference workers."""

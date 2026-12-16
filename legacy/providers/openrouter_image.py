@@ -121,28 +121,6 @@ class OpenRouterImageClient(ImageGenerationClient):
         return str(output_path.resolve())
 
 
-class FixtureImageClient(ImageGenerationClient):
-    """Offline stub: writes a solid-color PNG."""
-    provider='fixture'
-
-    def generate(
-        self,
-        *,
-        prompt: str,
-        output_path: Path,
-        reference_image_uris: list[str] | None = None,
-        aspect_ratio: str = "1:1",
-        resolution: str = "1K",
-    ) -> str:
-        from PIL import Image
-
-        _ = (prompt, reference_image_uris, aspect_ratio, resolution)
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (512, 512), (210, 200, 190)).save(output_path)
-        return str(output_path.resolve())
-
-
 def build_image_client(
     cfg: dict[str, Any] | None,
     *,
@@ -153,8 +131,6 @@ def build_image_client(
     if image_cfg.get("enabled") is False:
         return None
     provider = str(image_cfg.get("provider") or "openrouter").strip().lower()
-    if provider == "fixture":
-        return FixtureImageClient()
     if provider == 'openai_image':
         from native3d.providers.image import ImageAPI
         return ImageAPI(api_key,image_cfg)

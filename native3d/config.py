@@ -342,7 +342,7 @@ def _compile(c,user,base,*,offline=False):
             deadline_seconds=fine.get('deadline_seconds',240),max_assets=fine.get('max_assets',5),
             repair_review=fine.get('repair_review',True),cache=fine.get('cache',True))
     c['mathes']=meta
-    from .capacity import apply
+    from native3d.runtime.capacity import apply
     return apply(c)
 
 

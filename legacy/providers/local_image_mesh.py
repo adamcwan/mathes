@@ -57,9 +57,9 @@ class LocalImageMeshProvider(GenerationProvider):
         return [self.python,str(self.root/'scripts/creator_mesh_runner.py'),'--request',str(spec)]
 
     def generate(self,request):
-        from native3d.local_mesh_runtime import (MeshDeadline,LocalGPUQueue,LocalMeshFailure,
+        from native3d.creator.generation.local_mesh import (MeshDeadline,LocalGPUQueue,LocalMeshFailure,
                                                 wait_owned_child)
-        from native3d.storage import write
+        from native3d.runtime.storage import write
         deadline=MeshDeadline(self.config.get('timeout_seconds',180))
         if request.reference_type!='image' or not request.reference_image_uri:
             raise ValueError(self.name+' supports image-to-mesh only; generate one image first')

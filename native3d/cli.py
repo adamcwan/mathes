@@ -71,7 +71,7 @@ def main(argv=None):
         if 'mathes' not in c:
             parser.error('Provisioning requires the v1 mathes.json format')
         from .dependencies import install_bundle, model_status
-        from .provision import setup, doctor, render_skills
+        from native3d.runtime.provision import setup, doctor, render_skills
         if args.command=='models':
             if args.action=='list':_print(list(model_status(c)))
             else:_print(install_bundle(c,args.source,args.names,dry_run=args.dry_run))

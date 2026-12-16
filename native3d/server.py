@@ -12,14 +12,14 @@ from typing import Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.types import TextContent, ImageContent
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from .blender import BlenderEngine
-from .cameras import CameraRequest
+from native3d.modeling.blender import BlenderEngine
+from native3d.modeling.cameras import CameraRequest
 from .service import SceneService
 from .specialists import Specialists
-from .storage import read
-from .scene_contract import AssetBinding,VerificationBinding
-from .delivery import project, DeliverySession
-from .waiting import cancel_event
+from native3d.runtime.storage import read
+from native3d.modeling.scene_contract import AssetBinding,VerificationBinding
+from native3d.runtime.transport.delivery import project, DeliverySession
+from native3d.runtime.execution import cancel_event
 from threading import Event
 
 PROJECT=Path(__file__).resolve().parents[1]
@@ -99,19 +99,19 @@ class AssetImport(BaseModel):
 
 def content(result,detail='summary',include_images=True,operation=None,session=None,force_images=False):
     result=project(result,detail,operation=operation)
-    from .wire_delivery import transport_content
+    from native3d.runtime.transport.wire import transport_content
     return transport_content(result,operation=operation,include_images=include_images,session=session,
                              force_images=force_images or detail=='full')
 
 
 def build_server(service):
-    from .tool_journal import ToolJournal
+    from native3d.runtime.transport.wire import ToolJournal
     journal=ToolJournal(service.runs_root)
     delivery_session=DeliverySession()
     def deliver(result,**kwargs):
         return content(result,session=delivery_session,**kwargs)
     native=getattr(service.specialists,'config',{}).get('specialist_execution')=='host_native'
-    from .assisted_profile import enabled
+    from native3d.runtime.profiles import enabled
     assisted=enabled(service)
     assisted_role=os.environ.get('NATIVE3D_TOOL_ROLE','host') if assisted else None
     if assisted_role not in (None,'host','perception'):raise ValueError('Unknown assisted tool role')
@@ -141,7 +141,7 @@ def build_server(service):
                     sig=inspect.signature(fn)
                     fn.__signature__=sig.replace(parameters=[p for p in sig.parameters.values() if p.name!='construction_plan'])
                     fn.__annotations__.pop('construction_plan',None)
-                from .asset_batches import configured_job_budget
+                from native3d.creator.batch import configured_job_budget
                 budget_hint=(' Respect execution_profile.creator_run_max_jobs (hard per-run cap including repair_of); over-budget batches are rejected.'
                              if configured_job_budget(getattr(getattr(service,'specialists',None),'config',{})) is not None else '')
                 fn.__doc__=('Submit prototypes or host-with-props assemblies with optional construction_plan. Plan is routing metadata only, never automatic placement. Plan fields: layout_choice=adopt|adapt|reject, layout_reason for changes, optional scene_from_reference rigid Z-up 4x4, routes[{instance_id,route:cache|generate|reuse|procedural|missing|embedded,asset_id?,reason?,represented_by?}]. Use reference IDs for instances, prototype IDs for asset_id. ' if getattr(service,'supports_construction_plan',False) else 'Submit prototypes or host-with-props assemblies; no construction_plan or layout registration is required. ')+ 'Follow construction_policy for 3D/assembly preference. members labels fused contents, not independently movable geometry. Use the active cache/import recipe and await SAME batch.' + budget_hint
@@ -158,7 +158,7 @@ def build_server(service):
             invocation=journal.start(fn.__name__,kwargs);status='returned'
             event=Event();token=cancel_event.set(event)
             try:
-                from .mcp_progress import run_with_progress
+                from native3d.runtime.transport.wire import run_with_progress
                 response=await run_with_progress(fn,args,kwargs,mcp.get_context(),invocation)
                 try:
                     payload=json.loads(response[0].text)
@@ -372,14 +372,14 @@ def build_server(service):
         """Export the current scene only after explicit successful full verification. Never invokes Verifier implicitly; includes unresolved issues."""
         return call('finish',run_id=run_id,summary=summary,scene_path=scene_path)
     if native:
-        from .native_tasks import NativeTasks
-        from .native_mcp import register_native_tools
+        from native3d.runtime.native_tasks import NativeTasks
+        from native3d.runtime.transport.native_mcp import register_native_tools
         register_native_tools(tool,NativeTasks(service),deliver)
     return mcp
 
 
 def main(runtime=None):
-    from .verifier_runtime import load_runtime
+    from native3d.verifier.runtime import load_runtime
     runtime=runtime or load_runtime()
     runtime.apply_environment()
     parser=argparse.ArgumentParser()

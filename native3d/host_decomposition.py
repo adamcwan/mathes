@@ -8,8 +8,8 @@ import hashlib
 import re
 from pathlib import Path
 
-from .storage import digest, read
-from .creator_decomposition.revisions import resolve
+from native3d.runtime.storage import digest, read
+from native3d.creator.decomposition.revisions import resolve
 
 
 def _receipt(index_path):

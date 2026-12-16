@@ -62,7 +62,7 @@ class TokenHubImageClient(ImageGenerationClient):
         finally:temp.unlink(missing_ok=True)
 
     def generate(self,*,prompt,output_path,reference_image_uris=None,aspect_ratio='1:1',resolution='1K'):
-        from native3d.storage import locked
+        from native3d.runtime.storage import locked
         path=Path(output_path).resolve();path.parent.mkdir(parents=True,exist_ok=True)
         with locked(path.with_suffix(path.suffix+'.lock'),timeout=self.timeout_s+900):
             return self._generate(prompt=prompt,output_path=path,reference_image_uris=reference_image_uris,
@@ -90,7 +90,7 @@ class TokenHubImageClient(ImageGenerationClient):
         record=old or {'provider':self.provider,'requested_model':self.model,'size':size,'seed':seed,'signature':signature}
         started=time.monotonic()
         if not record.get('image_url'):
-            from native3d.execution_limits import remaining_timeout
+            from native3d.runtime.execution import remaining_timeout
             timeout=remaining_timeout(self.timeout_s)
             record['status']='submitting';self._write(metadata,record)
             try:

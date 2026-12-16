@@ -407,7 +407,7 @@ def asset_tool_schemas_for_strategy(
     return list(ASSET_LEGACY_V2_TOOL_SCHEMAS)
 
 
-# Legacy unified v2 (6 tools, replay / auto strategy)
+# Unified asset tools
 
 ASSET_LEGACY_V2_TOOL_NAMES = [
     "set_asset_plan",

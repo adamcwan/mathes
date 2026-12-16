@@ -64,7 +64,7 @@ class TokenHub3DClient:
         }
 
     def _post(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
-        from native3d.execution_limits import remaining_timeout
+        from native3d.runtime.execution import remaining_timeout
         response = requests.post(
             url,
             headers=self._headers(),

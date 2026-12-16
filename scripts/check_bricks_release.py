@@ -49,7 +49,7 @@ async def main():
                 'recommendation_quotas':cfg['verification']['compact'],
                 'new_model_calls':0,'new_generation_calls':0}
             if reference is not None:
-                result=await session.call_tool('initialize',{'run_id':'deployment_smoke_'+uuid.uuid4().hex[:12],
+                result=await session.call_tool('initialize',{'run_id':'deployment_check_'+uuid.uuid4().hex[:12],
                     'goal':'Readiness probe only; no asset generation or verification inference.',
                     'reference_image':str(reference)})
                 if result.isError:

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from assets.contracts import AssetJob, AssetJobEvent, utc_now
-from native3d.storage import locked
+from native3d.runtime.storage import locked
 from state.atomic_io import append_jsonl, atomic_write_json, read_json
 
 

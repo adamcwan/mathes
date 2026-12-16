@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from ..credentials import read_credential
+from native3d.runtime.credentials import read_credential
 
 
 def role_api(defaults, binding):

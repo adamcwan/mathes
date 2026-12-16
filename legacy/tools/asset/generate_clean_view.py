@@ -248,7 +248,6 @@ def run_generate_clean_view_set(
     }
 
     if anchor_gate is None:
-        # Compatibility path for fixtures or explicitly disabled gates.
         prompts = {
             view_type: (_with_injections(base_prompt) if view_strategy=='single_3q' else _with_view_injections(base_prompt, view_type))
             for view_type in view_types
